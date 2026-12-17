@@ -1,0 +1,109 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>屋顶设备区 · V2 模型检查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#183442;background:#f6f8f9;font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}header,nav,.bar,footer{display:flex;align-items:center;padding:14px clamp(14px,3.3vw,60px);gap:8px 18px;flex-wrap:wrap}header{background:white;justify-content:space-between;border-bottom:1px solid #dee5e8}h1{font-size:20px;margin:0;font-weight:650;letter-spacing:.04em}small,footer{font-size:13px;color:#546c77}header em{font-style:normal;background:#e0f2ed;color:#0f7065;font-size:13px;padding:4px 8px;border-radius:5px;vertical-align:middle;letter-spacing:0}nav{gap:6px;background:white;padding-block:12px}button,a{font:inherit;cursor:pointer;color:#214c59;border:1px solid #d1dbdf;border-radius:6px;background:white;padding:7px 13px;text-decoration:none}button.on,button:hover,a:hover{color:white;background:#105d62;border-color:#105d62}button:disabled{opacity:.48;pointer-events:none}span.sep{width:12px}.bar{background:white;border-top:1px solid #dce4e8;justify-content:space-between}#layers{display:flex;gap:8px 18px;flex-wrap:wrap}label{cursor:pointer;display:inline-flex;align-items:center;gap:5px}input{accent-color:#0f756e;width:16px;height:16px;margin:0}main{position:relative;overflow:hidden;height:clamp(340px,63vh,1000px);background:#eff3f5}canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}#cover,#pair{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#eff3f5}#pair:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:2px;background:#c6d2d8}figure{margin:0;display:grid;place-items:center;position:relative;background:#eff3f5;min-width:0;min-height:0}figure img{width:100%;height:100%;object-fit:contain;min-height:0}figcaption,#status{position:absolute;background:#183442e6;color:#fff;padding:5px 11px;top:12px;left:16px;pointer-events:none;font-size:13px;border-radius:5px}#status{color:#224d5a;background:#ffffffec}footer{display:block}strong{color:#1c4550}#info{color:#426471;font-size:13px}a{padding-inline:18px}a[hidden]{display:none}
+@media(max-width:760px){nav{padding-block:7px;gap:5px}button,a{padding:5px 9px;font-size:13px}span.sep{display:none}main{height:55vh}#pair:not([hidden]){grid-template-columns:100%;grid-template-rows:1fr 1fr}header{gap:6px}h1{font-size:17px}small{font-size:12px}figcaption,#status{font-size:11px;top:6px;left:8px}.bar,footer,header{padding-block:9px}}
+</style></head>
+<body>
+<header><div><h1>屋顶设备区　<em>V2</em></h1><small>手机视频重建与结构拟合　·　相对尺度　·　13 个分组</small></div><a id="save" download="Roof-V2.glb" hidden>保存模型 GLB</a></header>
+<nav><button class="on">整体</button><button>百叶转角</button><button>基座近景</button><button>通道</button><button>风机与柜体</button><button>楼梯与塔体</button><span class="sep"></span><button>贴图对比</button><button>侧面对比</button></nav>
+<main><canvas id="v" aria-label="可交互的屋面三维模型"></canvas><img id="cover" alt="模型全貌" src="data:image/jpeg;base64,__COVER__"><span id="status">正在读取内嵌 GLB…</span>
+<div id="pair" hidden><figure><img id="before" alt="V1"><figcaption>V1　视频重建</figcaption></figure><figure><img id="after" alt="V2"><figcaption>V2　纹理与结构修复</figcaption></figure></div></main>
+<div class="bar"><div id="layers"><label><input id="long" type="checkbox" checked>长边百叶</label><label><input id="ends" type="checkbox" checked>两端百叶</label><label><input id="equip" type="checkbox" checked>机组与柜体</label><label><input id="tower" type="checkbox" checked>塔体与楼梯</label><label><input id="plain" type="checkbox">纯色结构</label></div><div id="info">左键旋转 · 滚轮缩放 · 右键平移 · 双击复位</div></div>
+<footer><strong>使用范围</strong>　地面与基座采用视频多视角纹理。百叶、设备、楼梯和管线按可见轮廓拟合，部分纹理重复使用。遮挡区与外侧背面为近似补全，不能直接用于量测、清点或施工。<br>查看器内嵌同一份 GLB。切换视角时会自动隐藏部分遮挡视线的构件，可手动恢复。</footer>
+<script>
+const $=id=>document.getElementById(id),buttons=[...document.querySelectorAll('nav button')],checks=[...document.querySelectorAll('input')];
+const pairs=[["__D0__","__D1__"],["__S0__","__S1__"]];
+const modes=[[.19,.58,.61,172,65,13.3,5.25],[-4.53,-.29,.76,139,20,3.82,2.48],[-2.05,-.142,.041,158,47,1.95,1.04],[.17,.61,.74,-6,44,13.37,5.01],[1.08,.28,.4,-21,34,4.83,2.39],[-4.03,1.08,.80,36,25,4.52,2.86]];
+let ready=false,mode=0,focus,az,el,zoom,drag=null,raf=0,side,up,span,draw=()=>{};
+function redraw(){if(ready&&mode<6&&!raf)raf=requestAnimationFrame(draw)}
+function reset(i){
+ mode=i;buttons.forEach((b,j)=>b.classList.toggle('on',j===i));$('pair').hidden=i<6;$('layers').hidden=i>=6;$('layers').style.display=i<6?'flex':'none';
+ if(i>=6){$('before').src='data:image/jpeg;base64,'+pairs[i-6][0];$('after').src='data:image/jpeg;base64,'+pairs[i-6][1];$('info').textContent='同机位渲染 · '+(i===6?'近侧百叶已隐藏':'显示完整围护');return}
+ const m=modes[i];focus=m.slice(0,3);az=m[3]*Math.PI/180;el=m[4]*Math.PI/180;zoom=1;
+ $('long').checked=i<=2;$('ends').checked=i!==3;$('equip').checked=true;$('tower').checked=i!==1;
+ $('info').textContent='左键旋转 · 滚轮缩放 · 右键平移 · 双击复位';
+ $('status').textContent=ready?buttons[i].textContent:'正在读取内嵌 GLB…';redraw()
+}
+buttons.forEach((b,i)=>b.onclick=()=>reset(i));checks.forEach(b=>b.onchange=redraw);
+const payload="__GLB__";
+(async()=>{
+const str=atob(payload),bytes=new Uint8Array(str.length);for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);
+$('save').href=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));$('save').hidden=false;
+const n=new DataView(bytes.buffer).getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(bytes.subarray(20,20+n))),offset=n+28;
+function data(i){const a=doc.bufferViews[i],o=offset+(a.byteOffset||0);return bytes.subarray(o,o+a.byteLength)}
+const c=$('v'),gl=c.getContext('webgl2',{antialias:true,alpha:false});
+if(!gl)throw Error('WebGL 2');
+const prog=gl.createProgram();
+function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(prog,s)}
+shader(gl.VERTEX_SHADER,`#version 300 es
+precision highp float;
+layout(location=0) in vec3 p;
+layout(location=1) in vec4 color;
+layout(location=2) in vec2 uv;
+layout(location=3) in vec3 normal;
+uniform vec3 center,side,up,eye;
+uniform vec2 k;
+out vec3 rgb,nm;
+out vec2 t;
+void main(){
+ vec3 d=vec3(p.x,-p.z,p.y)-center;
+ gl_Position=vec4(dot(d,side)*k.x,dot(d,up)*k.y,-dot(d,eye)*.057,1.);
+ t=uv;rgb=color.rgb;nm=vec3(normal.x,-normal.z,normal.y);
+}`);
+shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;
+in vec3 rgb,nm;
+in vec2 t;
+uniform sampler2D img;
+uniform int plain;
+out vec4 outColor;
+void main(){
+ vec3 paint=texture(img,t).rgb*mix(12.92*rgb,1.055*pow(max(rgb,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),rgb));
+ if(plain==1){vec3 n=normalize(nm);float light=.60+.34*dot(n,normalize(vec3(-.40,-.38,.84)))+.10*abs(n.z);paint=vec3(.62,.73,.79)*light;}
+ outColor=vec4(paint,1.);
+}`);
+gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
+const loc=Object.fromEntries(['center','side','up','eye','k','plain'].map(n=>[n,gl.getUniformLocation(prog,n)]));
+let limit=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+const maps=await Promise.all(doc.images.map(async im=>{
+ let image=await createImageBitmap(new Blob([data(im.bufferView)],{type:im.mimeType}));
+ if(image.width>limit){let tmp=image;image=await createImageBitmap(tmp,{resizeWidth:limit,resizeHeight:Math.round(tmp.height*limit/tmp.width)});tmp.close()}
+ const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);image.close();
+ for(const p of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.generateMipmap(gl.TEXTURE_2D);return tex
+}));
+const white=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,white);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+let parts=[];gl.vertexAttrib4f(1,1,1,1,1);gl.vertexAttrib2f(2,0,0);
+for(const mesh of doc.meshes)for(const m of mesh.primitives){
+ const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+ for(const [i,nm] of ['POSITION','COLOR_0','TEXCOORD_0','NORMAL'].entries()){
+ const a=doc.accessors[m.attributes[nm]];if(!a)continue;
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,data(a.bufferView),gl.STATIC_DRAW);gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,Number(a.type.slice(-1)),a.componentType,!!a.normalized,0,0)}
+ const idx=doc.accessors[m.indices];gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,data(idx.bufferView),gl.STATIC_DRAW);
+ const mat=doc.materials[m.material].pbrMetallicRoughness.baseColorTexture;
+ parts.push({vao,tex:mat?maps[mat.index]:white,n:idx.count,type:idx.componentType,id:Number(mesh.name.slice(0,2))});
+}
+gl.enable(gl.DEPTH_TEST);
+draw=function(){
+ raf=0;if(mode>=6)return;
+ const dpi=Math.min(devicePixelRatio||1,2),W=Math.max(1,Math.round(c.clientWidth*dpi)),H=Math.max(1,Math.round(c.clientHeight*dpi));
+ if(c.width!==W||c.height!==H){c.width=W;c.height=H}gl.viewport(0,0,W,H);gl.clearColor(.937,.953,.961,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ let ax=Math.cos(az),ay=Math.sin(az),ez=Math.sin(el),eh=Math.cos(el);
+ side=[ax,ay,0];up=[-ay*ez,ax*ez,eh];const eye=[ay*eh,-ax*eh,ez];
+ span=Math.max(modes[mode][5],modes[mode][6]*W/H)/zoom;
+ gl.uniform3fv(loc.center,focus);gl.uniform3fv(loc.side,side);gl.uniform3fv(loc.up,up);gl.uniform3fv(loc.eye,eye);gl.uniform2f(loc.k,2/span,2*W/H/span);gl.uniform1i(loc.plain,$('plain').checked?1:0);
+ for(const {vao,tex,n,type,id} of parts){
+ if(id===6&&!$('long').checked||[7,8].includes(id)&&!$('ends').checked||[3,4,5,13].includes(id)&&!$('equip').checked||id>=9&&id<=12&&!$('tower').checked)continue;
+ gl.bindVertexArray(vao);gl.bindTexture(gl.TEXTURE_2D,tex);gl.drawElements(gl.TRIANGLES,n,type,0)}
+}
+c.oncontextmenu=e=>e.preventDefault();
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,e.button===2||e.shiftKey]};
+c.onpointermove=e=>{if(!drag||!side)return;let dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag[0]=e.clientX;drag[1]=e.clientY;
+ if(drag[2])focus=focus.map((v,i)=>v+(dy*up[i]-dx*side[i])*span/c.clientWidth);
+ else{az-=dx*.008;el=Math.max(-1.52,Math.min(1.570796,el+dy*.008))}redraw()};
+c.onpointerup=c.onpointercancel=()=>drag=null;c.ondblclick=()=>reset(mode);
+c.onwheel=e=>{e.preventDefault();zoom=Math.max(.38,Math.min(35,zoom*Math.exp(-e.deltaY*.0015)));redraw()};
+ready=true;reset(mode);draw();if(gl.getError()!==gl.NO_ERROR)throw Error('GL');new ResizeObserver(redraw).observe(c);$('cover').hidden=true;
+})().catch(e=>{console.warn(e);ready=false;buttons.slice(0,6).forEach(b=>b.disabled=true);$('status').textContent='静态全景 · 三维交互需要支持 WebGL 2 的浏览器，仍可查看对比图和保存模型'});
+</script></body></html>
