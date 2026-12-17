@@ -1,0 +1,17 @@
+{
+  "stages": {
+    "readvideo": 32.646,
+    "feats": 38.712,
+    "match": 3.28,
+    "selectkeys": 20.257,
+    "mapping": 20.565,
+    "prep": 1.392,
+    "morepose": 12.662,
+    "refine": 112.416,
+    "filterhi": 22.167,
+    "hifuse": 37.029
+  },
+  "total_s": 301.131,
+  "stage_ok": true,
+  "finished": true
+}

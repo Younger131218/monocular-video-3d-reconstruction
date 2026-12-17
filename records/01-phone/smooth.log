@@ -1,0 +1,10 @@
+TriangleMesh with 3154135 points and 5719799 triangles. 1.541689599995152
+large parts TriangleMesh with 3001481 points and 5478829 triangles. 10.088661099995079
+voxelized PointCloud with 982693 points. 10.777569199999562
+[WARNING] C:\Open3D\build\poisson\src\ext_poisson\PoissonRecon\Src\FEMTree.IsoSurface.specialized.inl (Line 1858)
+          IsoSurfaceExtractor<3,float,class open3d::geometry::`anonymous namespace'::Open3DVertex<float> >::Extract
+          bad average roots: 1
+poisson TriangleMesh with 1199869 points and 2406286 triangles. [ 4.          8.62906933  9.73427029 10.07921124 10.5034193 ] 20.693680999997014
+trimmed TriangleMesh with 1106279 points and 2178858 triangles. 24.76540629999363
+[Open3D WARNING] Write Ply clamped color value to valid range
+light TriangleMesh with 605893 points and 1191904 triangles. 29.329082499993092

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>屋顶设备区 · 手机视频三维重建</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1d3340;font:15px/1.6 "Microsoft YaHei",system-ui,sans-serif;background:#f4f6f7}
+header,footer,section{padding:16px clamp(14px,3vw,48px);display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:white}
+header{border-bottom:1px solid #dbe2e5;justify-content:space-between}
+h1{font-size:21px;line-height:1.4;margin:0;font-weight:650}small,footer,#hint{font-size:13px;color:#536b76}
+small{font-variant-numeric:tabular-nums}section{padding-block:12px;gap:8px}
+button,a{cursor:pointer;background:white;color:#245060;border:1px solid #c5d2d6;padding:8px 14px;font:inherit;border-radius:6px;text-decoration:none}
+button:hover,button.on{background:#105864;border-color:#105864;color:white}
+main{position:relative;overflow:hidden;height:clamp(355px,65vh,920px);background:#f1f4f6}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+#cover{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#f1f4f6}
+#hint{position:absolute;left:18px;bottom:12px;background:#ffffffeb;border-radius:5px;padding:5px 9px;pointer-events:none}
+label{display:flex;gap:5px;align-items:center;font-size:14px;margin-inline:6px;cursor:pointer}input{accent-color:#105864;width:16px;height:16px}
+footer{border-top:1px solid #dbe2e5;display:block}footer strong{color:#184754}footer div{margin-bottom:4px}
+@media(max-width:650px){header,footer{gap:8px}button,a{font-size:13px;padding:6px 10px}main{height:51vh}#hint{font-size:12px}}
+</style></head>
+<body>
+<header><div><h1>屋顶设备区 · 手机视频三维重建</h1><small>roof-input.mp4　/　05:29　/　相对尺度</small></div>
+<a href="Roof.glb" download>保存照片贴图版 GLB</a></header>
+<section id="tools">
+<button class="on" data-id="0">通道全景</button><button data-id="1">俯视</button><button data-id="2">左端楼梯</button><button data-id="3">设备机组</button><button data-id="4">右端楼梯</button>
+<label><input id="clip" type="checkbox" checked>隐藏近侧百叶</label>
+<label><input id="route" type="checkbox">拍摄轨迹</label>
+<label><input id="plain" type="checkbox">纯色表面</label>
+</section>
+<main><canvas id="v" aria-label="屋顶设备区三维网格"></canvas><img id="cover" alt="设备区网格预览" src="data:image/jpeg;base64,__COVER__"><div id="hint">正在加载本地三维网格…</div></main>
+<footer><div><strong>__FACES__ 个三角面</strong>　·　彩色网格轻量预览　·　GLB 另含视频投影纹理</div>
+<div>默认隐藏靠近观察者一侧的百叶区域，便于检查通道。取消勾选可查看整体。蓝线为估计相机位置连线。</div>
+<div>背面、细管、反光面和百叶有缺口或浮片。模型未经实测尺寸定标，不能直接按米量算。</div></footer>
+<script>
+const payload="__DATA__";
+(async()=>{
+ const $=id=>document.getElementById(id), c=$('v'),gl=c.getContext('webgl2',{antialias:true,alpha:false});
+ if(!gl) throw Error("WebGL 2");
+ const bytes=Uint8Array.from(atob(payload),x=>x.charCodeAt(0));
+ const raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+ const [nv,nt,nc]=new Uint32Array(raw,0,3);
+ const pp=new Int16Array(raw,12,nv*3),col=new Uint8Array(raw,12+nv*6,nv*3);
+ const start=12+nv*9+((4-(nv*9)%4)%4);
+ const ids=new Uint32Array(raw,start,nt*3),track=new Float32Array(raw,start+nt*12,nc*3);
+ for(let i=1;i<ids.length;i++)ids[i]+=ids[i-1];
+ const vs=`#version 300 es
+ precision highp float;
+ layout(location=0) in vec3 p;
+ layout(location=1) in vec3 col;
+ uniform vec3 center,side,up,eye;
+ uniform vec2 k;
+ uniform float unitScale;
+ out vec3 rgb;
+ out vec3 xyz;
+ void main(){
+ xyz=p*unitScale;
+ vec3 d=xyz-center;
+ gl_Position=vec4(dot(d,side)*k.x,dot(d,up)*k.y,-dot(d,eye)*.055,1.0);
+ rgb=col;
+ }`;
+ const fs=`#version 300 es
+ precision highp float;
+ in vec3 rgb;
+ in vec3 xyz;
+ uniform int cut,style;
+ out vec4 frag;
+ void main(){
+ if(style==2){frag=vec4(0.0,.49,.92,1.);return;}
+ if(cut==1 && xyz.y<-.495 && xyz.z>.12)discard;
+ vec3 norm=normalize(cross(dFdx(xyz),dFdy(xyz)));
+ float lum=abs(dot(norm,normalize(vec3(-.3,-.4,.83))));
+ vec3 paint=style==0?rgb*(.85+.19*lum):vec3(.33,.53,.58)*(.46+.62*lum);
+ frag=vec4(paint,1.);
+ }`;
+ const prog=gl.createProgram();
+ for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+  const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(prog,s);
+ }
+ gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
+ const loc=Object.fromEntries(['center','side','up','eye','k','unitScale','cut','style'].map(n=>[n,gl.getUniformLocation(prog,n)]));
+ function bind(i,data,t,normalize=false){
+  let b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,t,normalize,0,0);
+ }
+ const mesh=gl.createVertexArray();gl.bindVertexArray(mesh);bind(0,pp,gl.SHORT);bind(1,col,gl.UNSIGNED_BYTE,true);
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ids,gl.STATIC_DRAW);
+ const path=gl.createVertexArray();gl.bindVertexArray(path);bind(0,track,gl.FLOAT);
+ let modes=[[.13,.60,.52,-6,47,13.45,4.7],[.13,.55,.46,0,90,13.45,3.6],[-4.55,.86,.55,29,26,4.15,2.65],[1.52,.16,.43,-23,41,4.95,2.42],[4.15,.82,.55,-30,29,4.9,2.7]];
+ let focus,az,el,zoom,drag=null,mode=0,raf=0,side,up,span;
+ const buttons=[...document.querySelectorAll('button')];
+ function draw(){
+  raf=0;
+  let dpi=Math.min(devicePixelRatio||1.0,1.75),W=Math.round(c.clientWidth*dpi),H=Math.max(1,Math.round(c.clientHeight*dpi));
+  if(c.width!==W||c.height!==H){c.width=W;c.height=H}
+  gl.viewport(0,0,W,H);gl.clearColor(.945,.957,.965,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  let ax=Math.cos(az),ay=Math.sin(az),ez=Math.sin(el),eh=Math.cos(el);
+  side=[ax,ay,0];up=[-ay*ez,ax*ez,eh];let eye=[ay*eh,-ax*eh,ez];
+  span=Math.max(modes[mode][5],modes[mode][6]*W/H)/zoom;
+  gl.uniform3fv(loc.center,focus);gl.uniform3fv(loc.side,side);gl.uniform3fv(loc.up,up);gl.uniform3fv(loc.eye,eye);
+  gl.uniform2f(loc.k,2/span,2*W/H/span);
+  gl.uniform1f(loc.unitScale,1/4500);gl.uniform1i(loc.cut,$('clip').checked?1:0);gl.uniform1i(loc.style,$('plain').checked?1:0);
+  gl.enable(gl.DEPTH_TEST);gl.bindVertexArray(mesh);gl.drawElements(gl.TRIANGLES,ids.length,gl.UNSIGNED_INT,0);
+  if($('route').checked){gl.disable(gl.DEPTH_TEST);gl.uniform1f(loc.unitScale,1);gl.uniform1i(loc.style,2);gl.bindVertexArray(path);gl.drawArrays(gl.LINE_STRIP,0,nc)}
+ }
+ function redraw(){if(!raf)raf=requestAnimationFrame(draw)}
+ function reset(i){mode=i;const m=modes[i];focus=m.slice(0,3);az=m[3]*Math.PI/180;el=m[4]*Math.PI/180;zoom=1;buttons.forEach((b,j)=>b.classList.toggle('on',j===i));redraw()}
+ buttons.forEach((b,i)=>b.onclick=()=>reset(i));
+ document.querySelectorAll('input').forEach(b=>b.onchange=redraw);
+ c.oncontextmenu=e=>e.preventDefault();
+ c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,e.button===2||e.shiftKey]};
+ c.onpointermove=e=>{if(!drag)return;let dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag[0]=e.clientX;drag[1]=e.clientY;
+ if(drag[2])focus=focus.map((v,i)=>v+(dy*up[i]-dx*side[i])*span/c.clientWidth);
+ else{az-=dx*.008;el=Math.max(-1.52,Math.min(1.570796,el+dy*.008))}
+ redraw()};
+ c.onpointerup=c.onpointercancel=()=>drag=null;c.ondblclick=()=>reset(mode);
+ c.onwheel=e=>{e.preventDefault();zoom=Math.max(.45,Math.min(22,zoom*Math.exp(-e.deltaY*.0015)));redraw()};
+ reset(0);draw(); new ResizeObserver(redraw).observe(c);
+ $('cover').hidden=true;$('hint').textContent='左键旋转 · 滚轮缩放 · 右键平移 · 双击复位';
+})().catch(e=>{console.warn(e);document.getElementById('hint').textContent='静态预览 · 交互查看需要支持 WebGL 2 的新版 Chrome 或 Edge'});
+</script></body></html>

@@ -1,0 +1,14 @@
+Camera(camera_id=1, model=SIMPLE_RADIAL, width=720, height=1280, params=[690, 360, 640, 0] (f, cx, cy, k)) 257
+Verified 1495 3.5669075999976485
+0 Reconstruction:
+	num_rigs = 1
+	num_cameras = 1
+	num_frames = 257
+	num_reg_frames = 257
+	num_images = 257
+	num_points3D = 25899
+	num_observations = 108509
+	mean_track_length = 4.1897
+	mean_observations_per_image = 422.214
+	mean_reprojection_error = 0.704579 Camera(camera_id=1, model=SIMPLE_RADIAL, width=720, height=1280, params=[687.71197946073858, 360, 640, 0.0016096999347674599] (f, cx, cy, k))
+seconds 20.290053500000795
