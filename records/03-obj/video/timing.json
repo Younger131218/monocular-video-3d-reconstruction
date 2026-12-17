@@ -1,0 +1,10 @@
+{
+  "mode": "video",
+  "input": "orbit.avi",
+  "seconds": {
+    "general": 33.21,
+    "validate": 3.272
+  },
+  "ok": true,
+  "elapsed_s": 36.537
+}

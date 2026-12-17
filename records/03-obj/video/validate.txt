@@ -1,0 +1,47 @@
+{
+  "vertices": 455352,
+  "triangles": 151784,
+  "sections": 3,
+  "maps": {
+    "video_00": {
+      "triangles": 65536,
+      "size": [
+        4096,
+        4096
+      ],
+      "median_rgb": [
+        151,
+        144,
+        147
+      ],
+      "median_chroma": 9.0
+    },
+    "video_01": {
+      "triangles": 65536,
+      "size": [
+        4096,
+        4096
+      ],
+      "median_rgb": [
+        148,
+        142,
+        145
+      ],
+      "median_chroma": 10.0
+    },
+    "video_02": {
+      "triangles": 20712,
+      "size": [
+        4096,
+        1296
+      ],
+      "median_rgb": [
+        152,
+        144,
+        149
+      ],
+      "median_chroma": 9.0
+    }
+  }
+}
+OBJ/MTL and all referenced textures passed.

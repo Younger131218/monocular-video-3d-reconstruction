@@ -1,0 +1,7 @@
+unfiltered TriangleMesh with 3835757 points and 6468804 triangles. 22.273232699997607
+connected [1.00000000e+00 6.00000000e+00 1.50000000e+01 8.40000000e+01
+ 1.35523072e+04] [   6517    7285    8164    9027   10058   12308   13354   14026   15441
+   16306   19351   19554   21584   44662   60770 5036614]
+app/hifuse.py:38: RuntimeWarning: invalid value encountered in cast
+  np.savez('mesh.npz',p=np.asarray(me.vertices,dtype='f'),f=np.asarray(me.triangles),n=np.asarray(me.vertex_normals,dtype='f'),c=np.clip(np.asarray(me.vertex_colors)*255,0,255).astype('uint8'))
+Support mesh TriangleMesh with 731772 points and 1345446 triangles.

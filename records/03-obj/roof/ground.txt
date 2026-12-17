@@ -1,0 +1,8 @@
+tile 0 9.7
+tile 1 20.8
+tile 2 31.8
+tile 3 43.2
+tile 4 52.5
+tile 5 63.8
+tile 6 72.0
+tile 7 79.0

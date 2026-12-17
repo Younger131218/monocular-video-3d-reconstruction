@@ -1,0 +1,60 @@
+{
+  "vertices": 254266,
+  "triangles": 176444,
+  "sections": 23,
+  "maps": {
+    "deck_a": {
+      "triangles": 36480,
+      "size": [
+        4096,
+        2048
+      ],
+      "median_rgb": [
+        84,
+        87,
+        87
+      ],
+      "median_chroma": 6.0
+    },
+    "deck_b": {
+      "triangles": 36480,
+      "size": [
+        4096,
+        2048
+      ],
+      "median_rgb": [
+        85,
+        90,
+        92
+      ],
+      "median_chroma": 7.0
+    },
+    "details": {
+      "triangles": 454,
+      "size": [
+        4096,
+        4096
+      ],
+      "median_rgb": [
+        114,
+        115,
+        111
+      ],
+      "median_chroma": 4.0
+    },
+    "finish": {
+      "triangles": 103030,
+      "size": [
+        512,
+        2048
+      ],
+      "median_rgb": [
+        42,
+        46,
+        51
+      ],
+      "median_chroma": 8.0
+    }
+  }
+}
+OBJ/MTL and all referenced textures passed.

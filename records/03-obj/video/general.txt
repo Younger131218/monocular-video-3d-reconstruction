@@ -1,0 +1,10 @@
+decode 0.4 s
+feature 4.0 s
+match 17.6 s
+global_sfm 23.5 s
+Registered 15 of 15 mean reprojection error 0.218
+stereo 24.7 s
+fuse 26.9 s
+OBJ faces 151784 vertices 455352 maps 3 segments 3
+export 32.3 s
+{"frames_read": 72, "selected": 15, "registered": 15, "sparse_points": 11571, "reprojection_px": 0.21783887796986606, "depth_views": 15}

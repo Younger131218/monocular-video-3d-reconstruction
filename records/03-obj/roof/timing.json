@@ -1,0 +1,18 @@
+{
+  "mode": "roof",
+  "input": "roof-input.mp4",
+  "seconds": {
+    "extract": 22.067,
+    "refine": 140.87,
+    "filterhi": 37.455,
+    "hifuse": 55.152,
+    "ground": 82.854,
+    "occlusion": 4.055,
+    "walls": 6.247,
+    "maps": 4.698,
+    "build": 7.844,
+    "validate": 2.919
+  },
+  "ok": true,
+  "elapsed_s": 364.724
+}

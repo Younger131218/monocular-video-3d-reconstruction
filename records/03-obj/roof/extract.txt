@@ -1,0 +1,7 @@
+0 frames decoded
+1800 frames decoded
+3600 frames decoded
+5400 frames decoded
+7200 frames decoded
+9000 frames decoded
+Poses 822 frames 9863

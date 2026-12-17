@@ -1,0 +1,10 @@
+{
+  "mode": "sample",
+  "input": "bundled roof textures + surface heights",
+  "seconds": {
+    "build": 10.176,
+    "validate": 3.649
+  },
+  "ok": true,
+  "elapsed_s": 13.865
+}
