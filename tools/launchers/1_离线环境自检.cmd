@@ -11,14 +11,14 @@ set "PYTHONNOUSERSITE=1"
 set "PIP_NO_INDEX=1"
 
 if exist "%ROOT%\runtime\python.exe" (
-    "%ROOT%\runtime\python.exe" -B -u "%ROOT%\app\offline_check.py" %*
+    "%ROOT%\runtime\python.exe" -B -u "%ROOT%\app\env_check.py" %*
 ) else (
-    py -3.11 -B -u "%ROOT%\app\offline_check.py" %*
+    py -3.11 -B -u "%ROOT%\app\env_check.py" %*
 )
 set "EXITCODE=%ERRORLEVEL%"
 echo.
 if "%EXITCODE%"=="0" (
-    echo [完成] 离线环境自检通过。
+    echo [完成] 整合版离线运行环境与全部 38 项单测自检通过。
 ) else (
     echo [异常] 自检返回退出码 %EXITCODE%，请查看上方输出信息。
 )

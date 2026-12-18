@@ -8,7 +8,8 @@
 
 | 我想了解 | 入口 |
 |---|---|
-| **全新离线环境一键下载与免安装部署（含完整运行库）** | [离线部署与下载](docs/离线部署与下载.md) · [GitHub Releases](https://github.com/Younger131218/monocular-video-3d-reconstruction/releases/tag/v3.0-offline-win64) |
+| **全新离线环境一键下载与三合一整合部署（含完整运行库）** | [离线部署与下载](docs/离线部署与下载.md) · [GitHub Releases](https://github.com/Younger131218/monocular-video-3d-reconstruction/releases/tag/v3.1-integrated-offline-win64) |
+| 统一离线整合总控（V3 + LoopMap Bridge + TextureLab） | [integrated.py](app/integrated.py) · [bridge 说明](app/bridge/README.md) · [texture_lab 说明](texture_lab/README.md) |
 | 自动处理整段手机视频、查看分段用时和重试结果 | [Windows 单命令 CUDA 原型](app/sequence/README.md) |
 | 用自己的单镜头视频重建 | [使用与复现](docs/使用与复现.md) |
 | 查看每次技术选择及当时的问题 | [开发记录](docs/开发记录.md) |
@@ -26,4 +27,4 @@
 
 本仓库 Git 代码分支仅保留源码、预编译 PTX 内核、打包脚本和留存日志；原始素材、客户照片、位姿文件、生成模型和凭据均未提交。
 
-由于 `open3d` 核心动态库单文件超过 GitHub Git 仓库的 100 MB 限制，**面向全新断网 Windows 机器的完整隔离运行库（含 Python 3.11.9、VC++ 运行时、全部 5 个锁定依赖与一键启动脚本）通过 [GitHub Releases](https://github.com/Younger131218/monocular-video-3d-reconstruction/releases/tag/v3.0-offline-win64) 发布**，下载解压即用。详见 [离线部署与下载](docs/离线部署与下载.md)。第三方查看器的颜色效果仍待按现场目标软件复核。
+由于 `open3d` 核心动态库单文件超过 GitHub Git 仓库的 100 MB 限制，**面向全新断网 Windows 机器的三合一整合完整离线包（含 Python 3.11.9、VC++ 运行时、全部 6 个锁定依赖及一键启动脚本）通过 [GitHub Releases](https://github.com/Younger131218/monocular-video-3d-reconstruction/releases/tag/v3.1-integrated-offline-win64) 发布**，下载解压即用。详见 [离线部署与下载](docs/离线部署与下载.md)。第三方查看器的颜色效果仍待按现场目标软件复核。

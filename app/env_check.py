@@ -1,4 +1,6 @@
-"""Offline runtime and hardware self-check for Windows x64 deployments."""
+"""Comprehensive offline runtime, dependency, unit-test, and hardware self-check for the
+integrated Windows x64 monocular 3D reconstruction suite (V3 + Bridge + TextureLab).
+"""
 
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ def _repo_root() -> Path:
 
 
 def _ensure_paths(root: Path) -> None:
-    for rel in ("app", "app/sequence"):
+    for rel in ("app", "app/sequence", "app/bridge", "texture_lab"):
         p = str((root / rel).resolve())
         if p not in sys.path:
             sys.path.insert(0, p)
@@ -35,7 +37,7 @@ def _check_cuda(seq_dir: Path) -> dict:
     try:
         cu = c.WinDLL("nvcuda.dll")
     except OSError as exc:
-        info["error"] = f"无法加载 nvcuda.dll（未安装 NVIDIA 显卡驱动或当前机器无 NVIDIA GPU）: {exc}"
+        info["error"] = f"无法加载 nvcuda.dll（未安装 NVIDIA 显卡驱动或无 NVIDIA GPU）: {exc}"
         return info
 
     def call(fn: str, *args) -> None:
@@ -71,7 +73,6 @@ def _check_cuda(seq_dir: Path) -> dict:
             call("cuDeviceGetName", buf, c.c_int(256), dev)
             major = c.c_int()
             minor = c.c_int()
-            # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75, MINOR = 76
             call("cuDeviceGetAttribute", c.byref(major), c.c_int(75), dev)
             call("cuDeviceGetAttribute", c.byref(minor), c.c_int(76), dev)
             mem = c.c_size_t()
@@ -167,13 +168,13 @@ def main() -> int:
     runtime_dir = root / "runtime"
     bundled = runtime_dir.is_dir()
 
-    print("=== 单目视频三维重建 离线运行环境自检 ===")
+    print("=== 单目视频三维重建 · 整合版离线运行环境自检 (V3 + Bridge + TextureLab) ===")
     print(f"根目录: {root}")
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
     print(f"隔离模式: {'是' if sys.flags.isolated else '否'} | 内置运行库: {'是' if bundled else '否'}")
     if len(str(root)) > 120:
         print(
-            f"  [WARN] 当前目录路径较长 ({len(str(root))} 字符)，Windows 下可能导致 pycolmap DLL 加载超长报错；"
+            f"  [WARN] 当前目录路径较长 ({len(str(root))} 字符)，Windows 下可能导致 DLL 加载超长报错；"
             "建议将离线包解压到较短路径（如 D:\\Recon3D）。"
         )
 
@@ -182,6 +183,7 @@ def main() -> int:
     import open3d as o3d
     import pycolmap as pc
     import scipy
+    import shapely
     from scipy.spatial import cKDTree
     from scipy.stats import binned_statistic_2d
 
@@ -193,6 +195,7 @@ def main() -> int:
         "scipy": scipy,
         "pycolmap": pc,
         "open3d": o3d,
+        "shapely": shapely,
     }
     versions: dict[str, str] = {}
     for name, mod in libs.items():
@@ -202,6 +205,10 @@ def main() -> int:
         if bundled and not mod_path.is_relative_to(runtime_dir.resolve()):
             raise RuntimeError(f"隔离校验失败: {name} 未从内置 runtime 加载 ({mod_path})")
         print(f"  [OK] {name:<10} {ver:<12} <- {mod_path}")
+
+    assert hasattr(shapely, "constrained_delaunay_triangles"), "Shapely 缺少约束 Delaunay 三角化能力"
+    geos_ver = ".".join(map(str, shapely.geos_version))
+    print(f"  [OK] Shapely + GEOS {geos_ver} 几何补面三角化组件可用")
 
     assert cv.videoio_registry.hasBackend(cv.CAP_FFMPEG), "OpenCV 缺少 FFmpeg 视频解码后端"
     print("  [OK] OpenCV FFmpeg 视频解码后端可用")
@@ -230,7 +237,6 @@ def main() -> int:
     print("  [OK] 目录可写且 pycolmap SQLite 数据库读写正常")
 
     # Optional SHA-256 verification
-    sha_ok = True
     sha_msg = "已跳过 SHA-256 核验"
     if not args.skip_sha256:
         sha_ok, sha_msg = _verify_sha256(root)
@@ -239,19 +245,25 @@ def main() -> int:
             return 2
         print(f"  [OK] {sha_msg}")
 
-    # Unit regression checks (CPU)
+    # Run all CPU unit test suites (V3 + Bridge + TextureLab)
     unit_ok = True
     if not args.skip_tests:
-        suite = unittest.defaultTestLoader.discover(
-            str(root / "app" / "sequence"), pattern="test_sequence.py"
-        )
+        loader = unittest.defaultTestLoader
+        suite = unittest.TestSuite()
+        for folder, pattern in (
+            (root / "app" / "sequence", "test_sequence.py"),
+            (root / "app" / "bridge", "test_*.py"),
+            (root / "texture_lab", "test_*.py"),
+        ):
+            if folder.is_dir():
+                suite.addTests(loader.discover(str(folder), pattern=pattern, top_level_dir=str(folder)))
         runner = unittest.TextTestRunner(verbosity=1)
         res = runner.run(suite)
         unit_ok = res.wasSuccessful()
         if not unit_ok:
-            print("  [FAIL] CPU 回归测试未通过")
+            print("  [FAIL] 核心算法回归单测未全部通过")
             return 3
-        print("  [OK] CPU 核心算法回归测试通过")
+        print(f"  [OK] 全部核心算法回归单测通过 ({res.testsRun} 项)")
 
     # CUDA & PTX check
     cuda = _check_cuda(root / "app" / "sequence")
@@ -262,12 +274,12 @@ def main() -> int:
             f"显存 {dev0['vram_gb']} GB | 驱动支持 CUDA {cuda['driver_version']}"
         )
         print(f"  [OK] 预编译 PTX 内核加载成功: {', '.join(cuda['ptx_loaded'])}")
-        mode_summary = "GPU V3 自动重建 + CPU 通用重建 全部就绪"
+        mode_summary = "全功能就绪（CUDA GPU 加速 + CPU 自动回退 + 贴图优化 + 几何补面）"
     else:
         print(f"  [WARN] CUDA 不可用: {cuda['error']}")
-        print("  [INFO] 当前机器可使用 CPU 通用重建 (app\\run.py video / 4_视频三维重建_CPU通用.cmd)。")
-        print("  [INFO] 如需运行 V3 GPU 加速重建，请安装支持 CUDA 11.8+ (R520+) 的 NVIDIA 显卡驱动且显卡算力 >= 7.5 (RTX 20/30/40/50 系)。")
-        mode_summary = "仅 CPU 通用重建就绪（GPU 加速不可用）"
+        print("  [INFO] 当前机器仍可离线运行：NPZ 整合管线（自动 CPU 回退）、贴图优化、几何补面以及纯视频 CPU 通用重建。")
+        print("  [INFO] 如需启用 GPU 加速，请安装支持 CUDA 11.8+ (R520+) 的 NVIDIA 显卡驱动且显卡算力 >= 7.5。")
+        mode_summary = "CPU 离线全功能就绪（GPU 加速不可用，已支持自动 CPU 回退）"
 
     summary = {
         "ok": True if (cuda["available"] or not args.require_gpu) else False,
@@ -275,6 +287,7 @@ def main() -> int:
         "bundled_runtime": bundled,
         "isolated": bool(sys.flags.isolated),
         "versions": versions,
+        "geos": geos_ver,
         "sha256": sha_msg,
         "unit_tests_passed": unit_ok,
         "cuda": cuda,

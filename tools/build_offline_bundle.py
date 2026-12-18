@@ -1,4 +1,5 @@
-"""Build a self-contained Windows x64 offline portable bundle for monocular video 3D reconstruction.
+"""Build a self-contained Windows x64 offline portable bundle for the integrated
+monocular 3D reconstruction suite (Base V3 + Gemini Bridge + Codex TextureLab).
 
 Usage (from repository root with Python 3.11):
     py -3.11 -B -u tools/build_offline_bundle.py
@@ -16,7 +17,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-BUNDLE_NAME = "monocular-video-3d-reconstruction-v3-offline-win64"
+BUNDLE_NAME = "monocular-video-3d-reconstruction-v3.1-integrated-offline-win64"
 ZIP_TOP_DIR = "Recon3D"
 
 SKIP_DIRS = {
@@ -114,9 +115,11 @@ def _build_runtime(runtime_dir: Path) -> dict[str, str]:
         "scipy",
         "pycolmap",
         "cv2",
+        "shapely",
         "numpy.libs",
         "scipy.libs",
         "pycolmap.libs",
+        "shapely.libs",
     ):
         src = site_pkgs / pkg_name
         if not src.is_dir():
@@ -133,6 +136,7 @@ def _build_runtime(runtime_dir: Path) -> dict[str, str]:
     import open3d
     import pycolmap
     import scipy
+    import shapely
 
     open3d_ver = getattr(open3d, "__version__", "0.19.0")
     (pkg_dst / "open3d" / "__init__.py").write_text(
@@ -150,7 +154,7 @@ __version__ = {open3d_ver!r}
     )
 
     # Preserve package license and metadata files
-    for dist_prefix in ("numpy", "scipy", "pycolmap", "opencv_python", "open3d"):
+    for dist_prefix in ("numpy", "scipy", "pycolmap", "opencv_python", "open3d", "shapely"):
         matches = sorted(site_pkgs.glob(f"{dist_prefix}-*.dist-info"))
         if not matches:
             raise FileNotFoundError(f"缺少 dist-info: {dist_prefix}")
@@ -167,10 +171,10 @@ __version__ = {open3d_ver!r}
             ):
                 _cp(f, pkg_dst / dist_dir.name / f.relative_to(dist_dir))
 
-    # Isolated sys.path config: includes both ../app and ../app/sequence so
-    # ProcessPoolExecutor workers and direct scripts resolve sibling modules cleanly.
+    # Isolated sys.path config: resolves app, app/sequence, app/bridge, and texture_lab cleanly
+    # in both main scripts and ProcessPoolExecutor / subprocess workers.
     (runtime_dir / "python311._pth").write_text(
-        ".\nDLLs\nLib\npkg\n../app\n../app/sequence\n",
+        ".\nDLLs\nLib\npkg\n../app\n../app/sequence\n../app/bridge\n../texture_lab\n",
         encoding="ascii",
     )
 
@@ -181,11 +185,13 @@ __version__ = {open3d_ver!r}
         "scipy": scipy.__version__,
         "pycolmap": pycolmap.__version__,
         "open3d": open3d_ver,
+        "shapely": shapely.__version__,
+        "geos": ".".join(map(str, shapely.geos_version)),
     }
 
 
 def _copy_project_files(repo_root: Path, bundle_dir: Path) -> None:
-    # Copy app/ (code + .cu + .ptx, exclude private .npz / caches)
+    # Copy app/ (code + .cu + .ptx + bridge, exclude private .npz / caches)
     app_src = repo_root / "app"
     for f in app_src.rglob("*"):
         if not f.is_file():
@@ -193,7 +199,24 @@ def _copy_project_files(repo_root: Path, bundle_dir: Path) -> None:
         rel = f.relative_to(app_src)
         if "__pycache__" in rel.parts or f.suffix.lower() in (".pyc", ".pyo", ".npz"):
             continue
-        _cp(f, bundle_dir / "app" / rel)
+        dst = bundle_dir / "app" / rel
+        if f.suffix.lower() == ".cmd":
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            txt = f.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\n", "\r\n")
+            dst.write_bytes(txt.encode("utf-8"))
+        else:
+            _cp(f, dst)
+
+    # Copy texture_lab/ (Codex Stage 2 & Stage 3 refinement & geometry repair)
+    tlab_src = repo_root / "texture_lab"
+    if tlab_src.is_dir():
+        for f in tlab_src.rglob("*"):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(tlab_src)
+            if "__pycache__" in rel.parts or f.suffix.lower() not in (".py", ".md"):
+                continue
+            _cp(f, bundle_dir / "texture_lab" / rel)
 
     # Copy docs/
     docs_src = repo_root / "docs"
@@ -201,7 +224,7 @@ def _copy_project_files(repo_root: Path, bundle_dir: Path) -> None:
         for f in docs_src.rglob("*.md"):
             _cp(f, bundle_dir / "docs" / f.relative_to(docs_src))
 
-    # Copy synthetic sample generator for offline end-to-end verification
+    # Copy synthetic video sample generator for offline pure-video test
     samples_py = repo_root / "history" / "00-bench" / "samples.py"
     if samples_py.is_file():
         _cp(samples_py, bundle_dir / "history" / "00-bench" / "samples.py")
@@ -229,12 +252,11 @@ def _write_sha256_manifest(bundle_dir: Path) -> int:
         if rel.name in ("SHA256SUMS.txt", "OFFLINE_MANIFEST.json"):
             continue
         top = rel.parts[0]
-        if top in ("app", "docs", "history") or len(rel.parts) == 1:
+        if top in ("app", "texture_lab", "docs", "history") or len(rel.parts) == 1:
             targets.append(f)
         elif top == "runtime" and (
             f.suffix.lower() in (".exe", ".dll", ".pyd", "._pth")
-            or f.name == "__init__.py"
-            and "open3d" in rel.parts
+            or (f.name == "__init__.py" and "open3d" in rel.parts)
         ):
             targets.append(f)
 
@@ -304,10 +326,10 @@ def main() -> int:
         shutil.rmtree(bundle_dir)
     bundle_dir.mkdir(parents=True)
 
-    print(f"[1/4] 复制项目源码、预编译 PTX 内核、文档与离线启动器 -> {bundle_dir}", flush=True)
+    print(f"[1/4] 复制整合版源码 (V3 + Bridge + TextureLab)、预编译 PTX、文档与启动器 -> {bundle_dir}", flush=True)
     _copy_project_files(repo_root, bundle_dir)
 
-    print("[2/4] 打包隔离 Python 3.11 运行库与全部核心依赖 (含 VC++ Runtime)...", flush=True)
+    print("[2/4] 打包隔离 Python 3.11 运行库与全部 6 个核心依赖 (含 VC++ Runtime 与 GEOS)...", flush=True)
     versions = _build_runtime(bundle_dir / "runtime")
 
     runtime_mb = (
@@ -325,6 +347,12 @@ def main() -> int:
         ),
         "git_commit": _git_commit(repo_root),
         "platform": "win-amd64",
+        "components": [
+            "Base V3 CUDA/CPU Local Reconstruction (app/, app/sequence/)",
+            "Gemini Plan 1 LoopMap Bridge & Multi-Atlas 4K OBJ (app/bridge/)",
+            "Codex Stage 2 Texture Seam/Native Review & Stage 3 Geometry Repair + CPU Fallback (texture_lab/)",
+            "Unified Offline Orchestrator (app/integrated.py)",
+        ],
         "cuda_ptx_target": "sm_75 (PTX 7.8 / CUDA 11.8+, NVIDIA Driver R520+)",
         "versions": versions,
         "runtime_mb": round(runtime_mb, 2),
@@ -344,7 +372,7 @@ def main() -> int:
     else:
         print("[4/4] 已跳过 ZIP 压缩 (--no-zip)", flush=True)
 
-    print("完成！请使用内置 runtime\\python.exe -B -u app\\offline_check.py 验收。")
+    print("完成！请使用内置 runtime\\python.exe -B -u app\\env_check.py 验收。")
     return 0
 
 
