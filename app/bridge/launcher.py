@@ -201,6 +201,8 @@ def run_job(
     ]
     if tuned["low_vram"]:
         cmd.append("--low-vram")
+    if tuned.get("pre_sample"):
+        cmd.extend(["--pre-sample", "--max-frames", str(tuned.get("max_frames", 180))])
 
     print(f"\n[开始建模] 输出目录: {out_dir}", flush=True)
     t0 = time.perf_counter()

@@ -25,8 +25,8 @@ for _p in (str(APP_DIR), str(SEQ_DIR)):
     if _p not in sys.path:
         sys.path.insert(1, _p)
 
-from client import DEFAULT_ENDPOINT, run_service  # noqa: E402
-from fuse import fuse_from_npz  # noqa: E402
+from client import DEFAULT_ENDPOINT, SLIDER_FPS_MIN, run_service  # noqa: E402
+from fuse import fuse_from_npz, sample_sharp_frames  # noqa: E402
 from offline_check import query_gpu_vram  # noqa: E402
 from texturing import texture_multi_atlas  # noqa: E402
 
@@ -58,7 +58,18 @@ def main():
         default="neural",
         help="Geometry backend: neural (1B), plane (1A V3 CUDA MVS), or hybrid (MVS + aligned neural fill)",
     )
-    parser.add_argument("--fps", type=float, default=0.8, help="Video sampling FPS for recon mode")
+    parser.add_argument("--fps", type=float, default=0.8, help="Target video sampling FPS")
+    parser.add_argument(
+        "--pre-sample",
+        action="store_true",
+        help="Locally extract sharpest frames and upload as images (auto-enabled when fps < 0.5)",
+    )
+    parser.add_argument(
+        "--max-frames",
+        type=int,
+        default=180,
+        help="Maximum frames when local pre-sampling is active",
+    )
     parser.add_argument("--max-steps", type=int, default=8, help="Iterative refinement steps K_max")
     parser.add_argument(
         "--accelerate",
@@ -115,6 +126,18 @@ def main():
             npz_path = args.from_npz.resolve(strict=True)
             report["service"] = {"reused_npz": npz_path.name}
         else:
+            sampled_paths = None
+            if args.pre_sample or (args.service_mode == "recon" and args.fps < SLIDER_FPS_MIN):
+                print(
+                    f">> Pre-sampling up to {args.max_frames} sharpest frames locally (target {args.fps} fps)...",
+                    flush=True,
+                )
+                sampled_paths = sample_sharp_frames(
+                    src,
+                    job / "service" / "presampled",
+                    target_fps=args.fps,
+                    max_frames=args.max_frames,
+                )
             svc = run_service(
                 src,
                 job / "service",
@@ -124,6 +147,7 @@ def main():
                 max_steps=args.max_steps,
                 accelerate=args.accelerate,
                 low_vram_offload=args.low_vram_offload,
+                pre_sampled_paths=sampled_paths,
             )
             report["service"] = {
                 k: v for k, v in svc.items() if k not in ("exports",)

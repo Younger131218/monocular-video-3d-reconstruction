@@ -159,6 +159,14 @@ class LauncherAndAutoTuneTests(unittest.TestCase):
         self.assertFalse(p_long_remote["low_vram"])
         self.assertEqual(p_long_remote["accelerate"], "auto")
 
+        # Very long 8-minute video (fps < 0.5): must trigger local pre-sampling instead of failing slider min=0.5.
+        vlong = {"duration_s": 470.0, "size_mb": 320.0}
+        p_vlong = auto_tune_params(vlong, vram_8g, "http://10.0.0.5:7860")
+        self.assertLess(p_vlong["fps"], 0.5)
+        self.assertTrue(p_vlong["pre_sample"])
+        self.assertLessEqual(p_vlong["max_frames"], 180)
+        self.assertGreaterEqual(p_vlong["max_atlases"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,6 +31,89 @@ def parse_frame_index(name: str):
     return int(match.group(1)) if match else None
 
 
+def sample_sharp_frames(
+    video: Path,
+    out_dir: Path,
+    *,
+    target_fps: float,
+    max_frames: int = 180,
+    max_side: int = 960,
+) -> list[Path]:
+    """Sequentially pick the sharpest frame per time window for long/large videos.
+
+    Saves frames as video_{frame_idx:06d}.jpg so fuse_from_npz() maps every keyframe
+    back to its exact 0-based original video frame without VFR seek drift.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cap = cv.VideoCapture(str(Path(video).resolve(strict=True)))
+    if not cap.isOpened():
+        raise ValueError(f"Cannot open video: {video}")
+    try:
+        fps_in = float(cap.get(cv.CAP_PROP_FPS) or 30.0)
+        total_frames = int(round(cap.get(cv.CAP_PROP_FRAME_COUNT)))
+        est_step = max(1, int(round(fps_in / max(target_fps, 0.05))))
+        if total_frames > 0 and max_frames > 0:
+            min_step_for_cap = max(1, (total_frames + max_frames - 1) // max_frames)
+            step = max(est_step, min_step_for_cap)
+        else:
+            step = est_step
+
+        probe_stride = max(1, step // 4)
+        saved: list[Path] = []
+        best_score = -1.0
+        best_frame = None
+        best_idx = 0
+        idx = 0
+
+        def flush_window():
+            nonlocal best_score, best_frame, best_idx
+            if best_frame is None:
+                return
+            h, w = best_frame.shape[:2]
+            scale = min(1.0, max_side / float(max(h, w)))
+            img = (
+                cv.resize(
+                    best_frame,
+                    (max(32, int(round(w * scale))), max(32, int(round(h * scale)))),
+                    interpolation=cv.INTER_AREA,
+                )
+                if scale < 1.0
+                else best_frame
+            )
+            p = out_dir / f"video_{best_idx:06d}.jpg"
+            cv.imencode(".jpg", img, [cv.IMWRITE_JPEG_QUALITY, 92])[1].tofile(str(p))
+            saved.append(p)
+            best_score = -1.0
+            best_frame = None
+
+        while cap.grab():
+            if (idx % step) % probe_stride == 0:
+                ok, frame = cap.retrieve()
+                if ok and frame is not None:
+                    small = cv.cvtColor(
+                        cv.resize(frame, (256, 256), interpolation=cv.INTER_AREA),
+                        cv.COLOR_BGR2GRAY,
+                    )
+                    score = float(cv.Laplacian(small, cv.CV_32F).var())
+                    if score > best_score:
+                        best_score = score
+                        best_frame = frame
+                        best_idx = idx
+            idx += 1
+            if idx % step == 0:
+                flush_window()
+                if max_frames > 0 and len(saved) >= max_frames:
+                    break
+        if best_frame is not None and (max_frames <= 0 or len(saved) < max_frames):
+            flush_window()
+    finally:
+        cap.release()
+
+    if len(saved) < 5:
+        raise ValueError(f"Pre-sampling produced too few frames ({len(saved)})")
+    return saved
+
+
 def scale_intrinsics(K: np.ndarray, src_wh: tuple[int, int], dst_wh: tuple[int, int]) -> np.ndarray:
     """Scale OpenCV pixel-center intrinsics from src (w, h) to dst (w, h)."""
     sw, sh = src_wh

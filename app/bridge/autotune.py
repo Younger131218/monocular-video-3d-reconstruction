@@ -89,15 +89,25 @@ def auto_tune_params(
         max_faces = 400000
         reasons.append(f"长视频({duration:.0f}s): 抽帧 {fps} fps (~{int(round(duration * fps))} 帧) 贴合最佳覆盖区间")
     else:
-        # Very long sequences (>5 min): cap sampling cleanly inside ~180 frames.
+        # Very long sequences (>5 min): target ~175 sharpest frames via local pre-sampling,
+        # bypassing LoopMap's 0.5 fps video slider minimum and avoiding full-video server decode.
         service_mode = "recon"
-        target_frames = 180
-        fps = round(max(0.30, target_frames / duration), 2)
+        target_frames = 175
+        fps = round(max(0.10, target_frames / duration), 2)
         grid = 250
         max_faces = 420000
-        reasons.append(f"超长视频({duration:.0f}s): 抽帧 {fps} fps (~{int(round(duration * fps))} 帧) 避免超出显存与 Token 预算")
+        reasons.append(
+            f"超长视频({duration:.0f}s): 自动切换本地清晰帧预抽样（目标 ~{target_frames} 帧，等效 {fps} fps），绕过服务端 0.5 fps 下限"
+        )
 
-    est_frames = max(8, int(round(duration * fps)))
+    size_mb = float(video_info.get("size_mb", 0.0))
+    pre_sample = (fps < 0.5) or (size_mb > 220.0)
+    if pre_sample and fps >= 0.5:
+        reasons.append(f"视频体积较大({size_mb:.0f} MB): 启用本地清晰帧预抽样以减少传输与服务端解码耗时")
+    if not pre_sample:
+        fps = round(min(10.0, max(0.5, fps)), 2)
+
+    est_frames = min(180, max(8, int(round(duration * fps))))
     max_atlases = min(8, max(1, math.ceil(est_frames / 28)))
     reasons.append(f"按估算 {est_frames} 帧自动分配 {max_atlases} 张 4K 图集（每张 28 帧，避免局部退回顶点色）")
 
@@ -114,6 +124,8 @@ def auto_tune_params(
         "service_mode": service_mode,
         "geometry": "neural",
         "fps": fps,
+        "pre_sample": pre_sample,
+        "max_frames": est_frames,
         "max_steps": 8,
         "accelerate": accelerate,
         "low_vram_offload": low_vram,

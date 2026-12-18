@@ -16,7 +16,11 @@ import uuid
 from pathlib import Path
 
 DEFAULT_ENDPOINT = os.environ.get("RECON_ENDPOINT", "http://127.0.0.1:7860")
-REQUIRED_ENDPOINTS = ("_handle_uploads_ui_1", "_run_mode_ui", "export_result")
+REQUIRED_ENDPOINTS = ("_handle_uploads_ui", "_handle_uploads_ui_1", "_run_mode_ui", "export_result")
+SLIDER_FPS_MIN = 0.5
+SLIDER_FPS_MAX = 10.0
+SLIDER_STEPS_MIN = 1
+SLIDER_STEPS_MAX = 64
 
 
 def resolve_download_url(endpoint: str, html: str) -> str:
@@ -249,20 +253,33 @@ def run_service(
     mask_sky: bool = True,
     filter_edges: bool = True,
     export_colmap: bool = False,
+    pre_sampled_paths: list[Path] | None = None,
 ) -> dict:
-    """Upload a video to the offline/LAN LoopMap Gradio service, run reconstruction, and download exports."""
+    """Upload a video (or pre-sampled sharp frame images) to LoopMap and download exports."""
     mode_label = "SLAM（关键帧）" if mode == "slam" else "重建"
     dest.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
 
+    safe_fps = min(SLIDER_FPS_MAX, max(SLIDER_FPS_MIN, float(fps)))
+    safe_steps = min(SLIDER_STEPS_MAX, max(SLIDER_STEPS_MIN, int(max_steps)))
+
     session = StdlibGradioSession(endpoint)
 
     t_up = time.perf_counter()
-    file_data = session.upload_file(video)
-    up_res = session.call(
-        "/_handle_uploads_ui_1",
-        [None, file_data, float(fps), mode_label],
-    )
+    if pre_sampled_paths:
+        file_list = [session.upload_file(p) for p in pre_sampled_paths]
+        up_res = session.call(
+            "/_handle_uploads_ui",
+            [file_list, None, 1.0, mode_label],
+        )
+        upload_mode = f"presampled_images({len(pre_sampled_paths)})"
+    else:
+        file_data = session.upload_file(video)
+        up_res = session.call(
+            "/_handle_uploads_ui_1",
+            [None, file_data, safe_fps, mode_label],
+        )
+        upload_mode = "video"
     upload_s = round(time.perf_counter() - t_up, 3)
 
     t_run = time.perf_counter()
@@ -270,7 +287,7 @@ def run_service(
         "/_run_mode_ui",
         [
             mode_label,
-            int(max_steps),
+            safe_steps,
             "",
             30.0,
             int(token_budget),
@@ -320,8 +337,9 @@ def run_service(
     return {
         "endpoint": endpoint,
         "client": "stdlib_http_sse",
+        "upload_mode": upload_mode,
         "mode": mode,
-        "fps": fps,
+        "fps": float(fps),
         "pass_choice": pass_choice,
         "upload_log": str(up_res[1]),
         "run_log": str(run_res[1]),
