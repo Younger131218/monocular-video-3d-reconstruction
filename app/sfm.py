@@ -34,22 +34,26 @@ def inputs(a,out,log):
         if not cap.isOpened():raise ValueError('视频无法打开')
         fps=cap.get(cv.CAP_PROP_FPS) or 25
         step=max(1,round(fps/a.fps))
-        n=0; buf=[];prev=None
+        start,stop=getattr(a,'frame_window',None) or (0,None)
+        if start and (not cap.set(cv.CAP_PROP_POS_FRAMES,start) or abs(cap.get(cv.CAP_PROP_POS_FRAMES)-start)>.5):
+            cap.release()
+            raise ValueError('无法跳转至视频重试区间。')
+        n=start; buf=[];prev=None
         def pick():
             nonlocal prev
             _,img,small,index=max(buf,key=lambda x:x[0]);buf.clear()
             if prev is None or np.mean(cv.absdiff(small,prev))>=a.diff:
                 save(img,f'frame_{index}');prev=small
-        while cap.grab():
-            if n%max(1,step//3)==0:
+        while (stop is None or n<stop) and cap.grab():
+            if (n-start)%max(1,step//3)==0:
                 ok,img=cap.retrieve()
                 if not ok:raise ValueError(f'解码失败，第 {n} 帧')
                 small=cv.cvtColor(resize(img,384),cv.COLOR_BGR2GRAY)
                 buf.append((cv.Laplacian(small,cv.CV_32F).var(),img,small,n))
             n+=1
-            if n%step==0 and buf:pick()
+            if (n-start)%step==0 and buf:pick()
         if buf:pick()
-        cap.release();log.update(frames_read=n,fps_input=fps)
+        cap.release();log.update(frames_read=n-start,fps_input=fps)
     else:
         paths=[p for p in a.source.iterdir() if p.suffix.lower() in {'.jpg','.jpeg','.png','.tif','.tiff','.bmp'}]
         for p in sorted(paths,key=lambda p:re.sub(r'\d+',lambda m:m.group().zfill(14),p.name.lower())):save(read(p),p.name)

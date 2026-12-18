@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import numpy as np, cv2 as cv
 import sfm
 from objwriter import Writer,bake_mesh
-import open3d as o
+from base import o3
+o=o3()
 src=Path(sys.argv[1]);fps=float(sys.argv[2]);grid=int(sys.argv[3]);limit=int(sys.argv[4])
 cap=cv.VideoCapture(str(src))
 if not cap.isOpened():raise ValueError('Cannot decode video')
@@ -34,7 +35,8 @@ for file in maps:
     h,w=z.shape
     if not (z>0).any():continue
     clip=float(np.percentile(z[z>0],98.5))
-    z=np.where((z>0)&(z<clip)&np.isfinite(z),z,0).astype('f')
+    # Open3D requires row-major storage, even for transposed stereo pairs.
+    z=np.ascontiguousarray(np.where((z>0)&(z<clip)&np.isfinite(z),z,0),dtype='f')
     image=o.geometry.RGBDImage.create_from_color_and_depth(o.geometry.Image(np.ascontiguousarray(rgb,dtype='uint8')),o.geometry.Image(z),depth_scale=1.,depth_trunc=clip,convert_rgb_to_intensity=False)
     cam=o.camera.PinholeCameraIntrinsic(w,h,k[0,0],k[1,1],k[0,2],k[1,2])
     vol.integrate(image,cam,T)

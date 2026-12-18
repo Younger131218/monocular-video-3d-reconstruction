@@ -8,6 +8,7 @@
 
 | 我想了解 | 入口 |
 |---|---|
+| 自动处理整段手机视频、查看分段用时和重试结果 | [Windows 单命令 CUDA 原型](app/sequence/README.md) |
 | 用自己的单镜头视频重建 | [使用与复现](docs/使用与复现.md) |
 | 查看每次技术选择及当时的问题 | [开发记录](docs/开发记录.md) |
 | 查看 OBJ 材质如何生成 | [objwriter.py](app/objwriter.py) · [validate.py](app/validate.py) |

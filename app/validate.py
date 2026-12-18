@@ -35,6 +35,9 @@ def parse(folder):
         a,b,c=v[t].transpose(1,0,2)
         cross=np.cross(b-a,c-a)
         assert np.min(np.linalg.norm(cross,axis=1))>1.e-13
+        a,b,c=uv[t].astype('d').transpose(1,0,2)
+        area=np.abs((b[:,0]-a[:,0])*(c[:,1]-a[:,1])-(b[:,1]-a[:,1])*(c[:,0]-a[:,0]))
+        assert np.min(area)>1.e-12,(key,'degenerate UV',int(np.count_nonzero(area<=1.e-12)))
         img=tex[key];p=uv[t].mean(1);x,y=(p*[img.shape[1],img.shape[0]]).astype('i').T
         rgb=img[-y.clip(0,len(img)-1)-1,x.clip(0,img.shape[1]-1)]
         stats[key]=dict(triangles=len(t),size=list(img.shape[:2][::-1]),median_rgb=np.median(rgb,0).astype(int).tolist(),median_chroma=float(np.median(np.ptp(rgb,axis=1))))
@@ -42,6 +45,7 @@ def parse(folder):
             assert np.median(np.ptp(rgb,axis=1))<55 and np.mean(rgb>246)<.01
         mats[key]=t
     assert len(groups)>0 and sum(len(t) for t in mats.values())>0
+    assert all(len(t)>0 for t in mats.values())
     if 'finish' in mats:assert sum(len(t) for t in mats.values())==176444
     return dict(vertices=len(v),triangles=sum(len(t) for t in mats.values()),sections=len(groups),maps=stats)
 if __name__=='__main__':

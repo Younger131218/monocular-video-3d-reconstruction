@@ -18,6 +18,9 @@ class Writer:
     assert len(v)==len(uv)==len(n) and uv.shape[1]==2
     assert np.isfinite(uv).all() and uv.min()>=0 and uv.max()<=1
     assert t.min()>=0 and t.max()<len(v) and mat in self.maps
+    tri_uv=uv[t].astype('d')
+    ab=tri_uv[:,1]-tri_uv[:,0];ac=tri_uv[:,2]-tri_uv[:,0]
+    assert np.all(np.abs(ab[:,0]*ac[:,1]-ab[:,1]*ac[:,0])>1e-12),(group,mat,'collapsed UV')
     o=self.obj
     label='part_'+re.sub(r'[^A-Za-z0-9]+','_',group).strip('_')+'_'+mat
     self.parts.append(label)
