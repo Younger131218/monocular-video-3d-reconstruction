@@ -28,11 +28,18 @@ from texturing import choose_tile_layout  # noqa: E402
 
 class ClientHelperTests(unittest.TestCase):
     def test_zero_third_party_network_imports(self):
-        # Ensure offline bridge client never depends on gradio_client or huggingface_hub.
-        src = (BRIDGE_DIR / "client.py").read_text(encoding="utf-8")
-        self.assertNotIn("import gradio_client", src)
-        self.assertNotIn("from gradio_client", src)
-        self.assertNotIn("huggingface_hub", src)
+        # Verify via AST that client.py imports ONLY Python standard library modules.
+        import ast
+
+        tree = ast.parse((BRIDGE_DIR / "client.py").read_text(encoding="utf-8"))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        non_stdlib = imported - set(sys.stdlib_module_names)
+        self.assertEqual(non_stdlib, set(), f"Unexpected third-party imports: {non_stdlib}")
 
     def test_airgap_guard_blocks_public_ip(self):
         import socket
