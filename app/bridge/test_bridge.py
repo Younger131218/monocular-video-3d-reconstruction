@@ -13,6 +13,7 @@ for _p in (str(BRIDGE_DIR), str(APP_DIR), str(SEQ_DIR)):
     if _p not in sys.path:
         sys.path.insert(1, _p)
 
+from autotune import auto_tune_params, is_local_endpoint  # noqa: E402
 from client import StdlibGradioSession, normalize_pass_choice, resolve_download_url  # noqa: E402
 from fuse import (  # noqa: E402
     even_target_size,
@@ -22,6 +23,7 @@ from fuse import (  # noqa: E402
     scale_intrinsics,
     select_geometric_neighbors,
 )
+from launcher import clean_user_path, normalize_endpoint  # noqa: E402
 from offline_check import AirGapGuard  # noqa: E402
 from texturing import choose_tile_layout  # noqa: E402
 
@@ -132,6 +134,30 @@ class GeometryHelperTests(unittest.TestCase):
             self.assertGreaterEqual(cols * rows, 28)
             self.assertLessEqual((cols - 1) * tw + 16 + mw + 12, 4096)
             self.assertLessEqual((rows - 1) * th + 16 + mh + 12, 4096)
+
+
+class LauncherAndAutoTuneTests(unittest.TestCase):
+    def test_path_and_endpoint_normalization(self):
+        self.assertEqual(clean_user_path('  "D:\\data\\clip 01.mp4"  '), r"D:\data\clip 01.mp4")
+        self.assertEqual(normalize_endpoint("127.0.0.1:7860/"), "http://127.0.0.1:7860")
+        self.assertTrue(is_local_endpoint("http://127.0.0.1:7860"))
+        self.assertFalse(is_local_endpoint("http://10.0.0.5:7860"))
+
+    def test_auto_tune_local_8gb_vs_remote(self):
+        short_vid = {"duration_s": 20.0}
+        long_vid = {"duration_s": 210.0}
+        vram_8g = {"free_mib": 6500.0, "total_mib": 8188.0}
+        p_short = auto_tune_params(short_vid, vram_8g, "http://127.0.0.1:7860")
+        p_long_local = auto_tune_params(long_vid, vram_8g, "http://127.0.0.1:7860")
+        p_long_remote = auto_tune_params(long_vid, vram_8g, "http://10.0.0.5:7860")
+
+        self.assertGreater(p_short["fps"], p_long_local["fps"])
+        self.assertLessEqual(p_short["max_atlases"], 3)
+        self.assertGreaterEqual(p_long_local["max_atlases"], 5)
+        self.assertTrue(p_long_local["low_vram"])
+        self.assertEqual(p_long_local["accelerate"], "low_vram")
+        self.assertFalse(p_long_remote["low_vram"])
+        self.assertEqual(p_long_remote["accelerate"], "auto")
 
 
 if __name__ == "__main__":
