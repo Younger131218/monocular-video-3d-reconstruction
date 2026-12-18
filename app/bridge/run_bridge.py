@@ -1,0 +1,151 @@
+"""Plan 1 entrypoint: Neural global reconstruction service -> V3 CUDA mesh & multi-atlas 4K OBJ pipeline.
+
+Produces a SINGLE unified OBJ + MTL + PNG scene without breaking long videos into disconnected segments.
+Does not modify Codex's app/sequence files.
+"""
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[1]
+SEQ_DIR = APP_DIR / "sequence"
+for _p in (str(APP_DIR), str(SEQ_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(1, _p)
+
+from client import DEFAULT_ENDPOINT, run_service  # noqa: E402
+from fuse import fuse_from_npz  # noqa: E402
+from texturing import texture_multi_atlas  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("video", type=Path, help="Input monocular video path")
+    parser.add_argument("job", type=Path, help="Fresh output job directory")
+    parser.add_argument(
+        "--endpoint",
+        default=DEFAULT_ENDPOINT,
+        help=f"Local/LAN Gradio service URL (default: {DEFAULT_ENDPOINT})",
+    )
+    parser.add_argument(
+        "--from-npz",
+        type=Path,
+        default=None,
+        help="Reuse an existing service .npz export offline without calling the server",
+    )
+    parser.add_argument(
+        "--service-mode",
+        choices=("recon", "slam"),
+        default="recon",
+        help="Reconstruction service mode when calling --endpoint",
+    )
+    parser.add_argument(
+        "--geometry",
+        choices=("neural", "plane", "hybrid"),
+        default="neural",
+        help="Geometry backend: neural (1B), plane (1A V3 CUDA MVS), or hybrid (MVS + aligned neural fill)",
+    )
+    parser.add_argument("--fps", type=float, default=0.8, help="Video sampling FPS for recon mode")
+    parser.add_argument("--max-steps", type=int, default=8, help="Iterative refinement steps K_max")
+    parser.add_argument(
+        "--accelerate",
+        choices=("auto", "balanced", "sparse", "low_vram", "off"),
+        default="auto",
+    )
+    parser.add_argument("--low-vram-offload", action="store_true")
+    parser.add_argument("--grid", type=int, default=240, help="TSDF voxel resolution divisor")
+    parser.add_argument("--max-faces", type=int, default=400000, help="Triangle cap before texturing")
+    parser.add_argument(
+        "--max-atlases",
+        type=int,
+        default=6,
+        help="Max 4K photo atlases (28 photos per atlas; default 6 = up to 168 HD photos)",
+    )
+    args = parser.parse_args()
+
+    if not __debug__:
+        parser.error("Run without -O so OBJ validation assertions remain active")
+    src = args.video.resolve(strict=True)
+    if not src.is_file():
+        parser.error("Input must be an existing video file")
+    job = args.job.resolve()
+    if job.exists():
+        parser.error("Use a fresh output directory")
+    job.mkdir(parents=True, exist_ok=False)
+
+    t0 = time.perf_counter()
+    report = {
+        "pipeline": "plan1_recon_bridge",
+        "geometry": args.geometry,
+        "max_atlases": args.max_atlases,
+        "status": "running",
+    }
+
+    def save():
+        report["elapsed_s"] = round(time.perf_counter() - t0, 3)
+        (job / "bridge_report.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+
+    try:
+        if args.from_npz is not None:
+            npz_path = args.from_npz.resolve(strict=True)
+            report["service"] = {"reused_npz": npz_path.name}
+        else:
+            svc = run_service(
+                src,
+                job / "service",
+                endpoint=args.endpoint,
+                mode=args.service_mode,
+                fps=args.fps,
+                max_steps=args.max_steps,
+                accelerate=args.accelerate,
+                low_vram_offload=args.low_vram_offload,
+            )
+            report["service"] = {
+                k: v for k, v in svc.items() if k not in ("exports",)
+            }
+            npz_path = Path(svc["exports"]["npz"])
+        save()
+
+        print(f">> Fusing unified geometry ({args.geometry})...", flush=True)
+        report["fusion"] = fuse_from_npz(
+            npz_path,
+            job,
+            video=src,
+            geometry_mode=args.geometry,
+            grid_res=args.grid,
+            max_faces=args.max_faces,
+        )
+        save()
+
+        print(
+            f">> Running multi-atlas CUDA texture projection (max_atlases={args.max_atlases}) & OBJ validation...",
+            flush=True,
+        )
+        t_tex = time.perf_counter()
+        cache = job / "sweep" / "dense" / "00_0"
+        baked = job / "baked" / "00_0"
+        meta = texture_multi_atlas(
+            job, cache, baked, max_atlases=args.max_atlases
+        )
+        meta["texture_s"] = round(time.perf_counter() - t_tex, 3)
+        report["texture"] = meta
+        report["model_obj"] = "baked/00_0/Model/roof.obj"
+        report["groups"] = 1
+        report["status"] = "completed"
+        save()
+        print("COMPLETED:", json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+        return 0
+    except BaseException as exc:
+        report["status"] = "failed"
+        report["error"] = repr(exc)
+        save()
+        raise
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
