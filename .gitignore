@@ -11,6 +11,8 @@ __pycache__/
 .vscode/
 .idea/
 runtime/
+dist/
+jobs/
 /sample/
 runs/
 cache/
