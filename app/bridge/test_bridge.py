@@ -13,7 +13,7 @@ for _p in (str(BRIDGE_DIR), str(APP_DIR), str(SEQ_DIR)):
     if _p not in sys.path:
         sys.path.insert(1, _p)
 
-from client import normalize_pass_choice, resolve_download_url  # noqa: E402
+from client import StdlibGradioSession, normalize_pass_choice, resolve_download_url  # noqa: E402
 from fuse import (  # noqa: E402
     even_target_size,
     filter_depth_edges,
@@ -22,10 +22,37 @@ from fuse import (  # noqa: E402
     scale_intrinsics,
     select_geometric_neighbors,
 )
+from offline_check import AirGapGuard  # noqa: E402
 from texturing import choose_tile_layout  # noqa: E402
 
 
 class ClientHelperTests(unittest.TestCase):
+    def test_zero_third_party_network_imports(self):
+        # Ensure offline bridge client never depends on gradio_client or huggingface_hub.
+        src = (BRIDGE_DIR / "client.py").read_text(encoding="utf-8")
+        self.assertNotIn("import gradio_client", src)
+        self.assertNotIn("from gradio_client", src)
+        self.assertNotIn("huggingface_hub", src)
+
+    def test_airgap_guard_blocks_public_ip(self):
+        import socket
+
+        with AirGapGuard(set()):
+            with self.assertRaises(PermissionError):
+                socket.create_connection(("1.1.1.1", 443), timeout=0.5)
+
+    def test_state_placeholder_mapping(self):
+        sess = object.__new__(StdlibGradioSession)
+        sess.components = {
+            1: {"type": "radio"},
+            2: {"type": "state"},
+            3: {"type": "slider"},
+            4: {"type": "html"},
+        }
+        dep = {"inputs": [1, 2, 3], "outputs": [4, 2]}
+        self.assertEqual(sess._insert_state_placeholders(dep, ["a", 8]), ["a", None, 8])
+        self.assertEqual(sess._strip_state_outputs(dep, ["<ok>", {"hidden": 1}]), ["<ok>"])
+
     def test_resolve_download_url(self):
         html = '<a href="./gradio_api/file=/tmp/out.npz" download="out.npz">download</a>'
         self.assertEqual(

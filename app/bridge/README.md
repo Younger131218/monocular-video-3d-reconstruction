@@ -41,6 +41,29 @@ py -3.11 -B -u .\app\bridge\run_bridge.py "D:\input\scene.mp4" "D:\jobs\scene_re
 | `--max-atlases` | `6` | 最大 4K 原片图集数量（每张 28 帧，6 张最多覆盖 168 张原画帧，自动适配竖屏 7×4 / 横屏 4×7 排版） |
 | `--accelerate` | `auto` | 服务端单卡加速预设（`auto` / `balanced` / `sparse` / `low_vram` / `off`） |
 | `--low-vram-offload` | `False` | 开启服务端低显存主机卸载 |
+| `--low-vram` | `False` | 单卡与 LoopMap 同机离线共跑快捷预设（自动打开 `accelerate=low_vram` 与主机卸载） |
+
+---
+
+## 拔网线离线自检与同机部署核对清单
+
+本桥接模块已移除对 `gradio_client`、`httpx` 和 `huggingface_hub` 的依赖，**完全使用 Python 3.11 标准库**通过纯回环 HTTP/SSE 与本地 LoopMap 通信，且强制忽略系统代理（`ProxyHandler({})`），依赖范围与根仓库 `requirements.txt` 完全一致。
+
+### 1. 拔网线前对本机代码包做断网冒烟自检
+
+```powershell
+# 严格仅允许 127.0.0.1（外网 DNS 与公网 IP 全部拦截），验证本地依赖、FFmpeg、CUDA 显存与 3 个预编译 PTX
+py -3.11 -B .\app\bridge\offline_check.py --strict-loopback
+
+# 本地 LoopMap 启动后，连同 127.0.0.1:7860 接口一起做断网自检
+py -3.11 -B .\app\bridge\offline_check.py --strict-loopback --endpoint http://127.0.0.1:7860
+```
+
+### 2. LoopMap 侧拔网线必须核对的 3 件事
+
+1. **权重全量落盘 + 离线环境变量**：启动 LoopMap 前设置 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`、`GRADIO_ANALYTICS_ENABLED=False`（当前测试节点默认 `analytics_enabled=True`，拔网线后建议关闭以免启动阻塞），并**拔掉网线后冷重启 LoopMap 验证一次**，确保不触发外部权重下载。
+2. **单卡显存共跑保护**：桥接端本地 CUDA（`plane.ptx` / `reproject.ptx`）峰值显存不到 0.8 GB，远小于 PyTorch；若目标机为 8 GB 级别单卡与 LoopMap 同跑，建议桥接命令加 `--low-vram`，避免 LoopMap 占满显存导致本地 CUDA OOM。
+3. **验证端到端闭环**：拔网线后执行 `py -3.11 -B -u .\app\bridge\run_bridge.py "<本地视频.mp4>" "<新目录>" --low-vram` 并检查 `bridge_report.json` 与输出目录 `baked/00_0/Model/roof.obj`。
 
 ---
 
@@ -73,6 +96,6 @@ py -3.11 -B .\app\bridge\evaluate.py "D:\jobs\scene_bridge" --views 30
 
 ## 依赖与离线边界
 
-- 复用根仓库 `requirements.txt` 与 `app/sequence/*.ptx`；调用在线/本地 Gradio 服务需 `gradio_client`（仅使用 `--from-npz` 时无需 `gradio_client`）。
-- 桥接客户端显式关闭 `download_files=False`，避免下载数百张冗余预览缩略图导致连接超时。
+- 复用根仓库 `requirements.txt` 与 `app/sequence/*.ptx`，**不引入额外第三方网络库**（无需安装 `gradio_client`、`httpx` 或 `huggingface_hub`）。
+- 桥接客户端采用纯标准库 HTTP/SSE，强制绕过系统 HTTP 代理（`ProxyHandler({})`），且不下载冗余缩略图。
 - 所有原始视频、`.npz`、中间帧、输出 OBJ/MTL/PNG 及预览图均位于 `.gitignore` 忽略目录中，不随仓库提交。

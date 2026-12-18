@@ -6,9 +6,18 @@ Does not modify Codex's app/sequence files.
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
+
+# Enforce strict offline defaults before importing any modules.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+os.environ.setdefault("PIP_NO_INDEX", "1")
+os.environ.setdefault("PYTHONNOUSERSITE", "1")
+os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost")
 
 APP_DIR = Path(__file__).resolve().parents[1]
 SEQ_DIR = APP_DIR / "sequence"
@@ -18,6 +27,7 @@ for _p in (str(APP_DIR), str(SEQ_DIR)):
 
 from client import DEFAULT_ENDPOINT, run_service  # noqa: E402
 from fuse import fuse_from_npz  # noqa: E402
+from offline_check import query_gpu_vram  # noqa: E402
 from texturing import texture_multi_atlas  # noqa: E402
 
 
@@ -56,6 +66,11 @@ def main():
         default="auto",
     )
     parser.add_argument("--low-vram-offload", action="store_true")
+    parser.add_argument(
+        "--low-vram",
+        action="store_true",
+        help="Preset for co-located single-GPU offline deployment with LoopMap (sets accelerate=low_vram + offload)",
+    )
     parser.add_argument("--grid", type=int, default=240, help="TSDF voxel resolution divisor")
     parser.add_argument("--max-faces", type=int, default=400000, help="Triangle cap before texturing")
     parser.add_argument(
@@ -76,11 +91,16 @@ def main():
         parser.error("Use a fresh output directory")
     job.mkdir(parents=True, exist_ok=False)
 
+    if args.low_vram:
+        args.accelerate = "low_vram"
+        args.low_vram_offload = True
+
     t0 = time.perf_counter()
     report = {
         "pipeline": "plan1_recon_bridge",
         "geometry": args.geometry,
         "max_atlases": args.max_atlases,
+        "gpu_vram_start": query_gpu_vram(),
         "status": "running",
     }
 
