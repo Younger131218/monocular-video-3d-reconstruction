@@ -66,6 +66,11 @@ def main():
         help="Compute backend for depth agreement & texture refinement (default: auto CUDA with CPU fallback)",
     )
     parser.add_argument(
+        "--optimize",
+        action="store_true",
+        help="Normalize scene scale, protect thin foreground and use occlusion-aware photo labels",
+    )
+    parser.add_argument(
         "--quick",
         action="store_true",
         help="Quick preset (grid=115, max_faces=75000, max_atlases=2, max_side=640)",
@@ -199,9 +204,12 @@ def main():
         "geometry": args.geometry,
         "max_atlases": args.max_atlases,
         "quick": bool(args.quick),
-        "gpu_vram_start": query_gpu_vram(),
+        "gpu_vram_start": query_gpu_vram() if actual_backend == "cuda" else None,
         "status": "running",
     }
+
+    if args.optimize:
+        report["optimize"] = True
 
     def save():
         report["elapsed_s"] = round(time.perf_counter() - t0, 3)
@@ -256,6 +264,7 @@ def main():
             max_faces=args.max_faces,
             max_side=args.max_side,
             strict_video_check=args.strict_video_check,
+            optimize=args.optimize,
         )
         save()
 
@@ -267,7 +276,7 @@ def main():
         cache = job / "sweep" / "dense" / "00_0"
         baked = job / "baked" / "00_0"
         meta = texture_multi_atlas(
-            job, cache, baked, max_atlases=args.max_atlases
+            job, cache, baked, max_atlases=args.max_atlases, optimize=args.optimize
         )
         meta["texture_s"] = round(time.perf_counter() - t_tex, 3)
         report["texture"] = meta

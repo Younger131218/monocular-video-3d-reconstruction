@@ -22,6 +22,7 @@ for _p in (str(APP_DIR), str(SEQ_DIR)):
         sys.path.insert(1, _p)
 
 from base import o3  # noqa: E402
+from bridge import bridge_quality  # noqa: E402
 from plane import Sweep  # noqa: E402
 
 
@@ -443,6 +444,7 @@ def fuse_from_npz(
     edge_thresh: float = 0.11,
     max_depth_mult: float = 3.4,
     strict_video_check: bool = False,
+    optimize: bool = False,
 ) -> dict:
     """Convert service .npz (+ optional original video) into V3 dense cache ready for photoobj.texture()."""
     if geometry_mode not in ("neural", "plane", "hybrid"):
@@ -466,6 +468,12 @@ def fuse_from_npz(
     n = len(frame_names)
     if n < 5:
         raise ValueError(f"Need at least 5 views for fusion, got {n}")
+
+    quality = {}
+    if optimize:
+        bridge_quality.check_cameras(intrinsics, c2w)
+        scale, origin = bridge_quality.normalize_scene(neural_depth, c2w)
+        quality.update(source_units_per_unit=scale, source_origin=origin.tolist())
 
     srv_h, srv_w = int(neural_depth.shape[1]), int(neural_depth.shape[2])
     img_dir = job / "images"
@@ -494,10 +502,10 @@ def fuse_from_npz(
 
     for i in range(n):
         K_full = scale_intrinsics(intrinsics[i], (srv_w, srv_h), (W, H))
-        # V3 photoobj.py and reproject.cu assume fx == fy; use geometric mean for exact consistency.
-        f_iso = float(np.sqrt(K_full[0, 0] * K_full[1, 1]))
-        K_full[0, 0] = f_iso
-        K_full[1, 1] = f_iso
+        if not optimize:
+            f_iso = float(np.sqrt(K_full[0, 0] * K_full[1, 1]))
+            K_full[0, 0] = f_iso
+            K_full[1, 1] = f_iso
 
         K_h = K_full.copy()
         K_h[:2] *= 0.5
@@ -509,12 +517,15 @@ def fuse_from_npz(
         centers.append(c2w[i, :3, 3])
         forwards.append(T[2, :3])
 
-        d_clean = filter_depth_edges(neural_depth[i], rel_grad_thresh=edge_thresh)
-        # Resize neural depth with INTER_NEAREST to prevent interpolating across depth jumps.
-        d_half = cv.resize(d_clean, (dw, dh), interpolation=cv.INTER_NEAREST)
+        if optimize:
+            d_clean = bridge_quality.supported_depth(neural_depth[i], edge_thresh)
+            d_half = cv.resize(d_clean, (dw, dh), interpolation=cv.INTER_NEAREST_EXACT)
+        else:
+            d_clean = filter_depth_edges(neural_depth[i], rel_grad_thresh=edge_thresh)
+            d_half = cv.resize(d_clean, (dw, dh), interpolation=cv.INTER_NEAREST)
         pos_d = d_half[d_half > 1e-4]
         if len(pos_d) < 50:
-            pos_d = neural_depth[i][neural_depth[i] > 1e-4]
+            pos_d = neural_depth[i][neural_depth[i] > (0 if optimize else 1e-4)]
         med_i = float(np.median(pos_d)) if len(pos_d) else 1.0
         medians.append(med_i)
         lo_i = max(med_i * 0.12, float(np.percentile(pos_d, 1)) * 0.72)
@@ -552,6 +563,7 @@ def fuse_from_npz(
         )
 
     centers_arr = np.asarray(centers, dtype=np.float64)
+    del neural_depth, npz_images
     forwards_arr = np.asarray(forwards, dtype=np.float64)
     medians_arr = np.asarray(medians, dtype=np.float64)
     median = float(np.median(medians_arr))
@@ -587,7 +599,13 @@ def fuse_from_npz(
             required_min=1,
         )
         near_keep = (agreed <= 0) & (neural_half > near_clip) & (neural_half < median * 0.95)
+        if optimize:
+            quality["near_candidates"] = int(np.count_nonzero(near_keep))
+            quality["near_vetoed"] = bridge_quality.prune_near_conflicts(
+                near_keep, neural_half, transforms, centers_arr, median
+            )
         neural_verified = np.where(near_keep, neural_half, agreed)
+        del near_keep, agreed
 
     if geometry_mode in ("plane", "hybrid"):
         gpu = Sweep()
@@ -634,6 +652,7 @@ def fuse_from_npz(
         voxel_length=cell,
         sdf_trunc=cell * 4.5,
         color_type=o.pipelines.integration.TSDFVolumeColorType.RGB8,
+        volume_unit_resolution=12 if optimize else 16,
         depth_sampling_stride=3,
     )
 
@@ -641,8 +660,14 @@ def fuse_from_npz(
     for i in range(n):
         if not median * 0.08 < medians[i] < median * 6.0:
             continue
-        dep = cv.medianBlur(z_final[i], 5)
-        dep = cv.bilateralFilter(dep, 5, float(0.015 * median), 2.1)
+        if optimize:
+            dep = bridge_quality.smooth_depth(z_final[i])
+            # Distant isolated matches can allocate entire empty TSDF blocks.
+            support = cv.boxFilter((dep > 0).astype("uint8"), -1, (3, 3), normalize=False)
+            dep[(dep > 1.5 * median) & (support < 5)] = 0
+        else:
+            dep = cv.medianBlur(z_final[i], 5)
+            dep = cv.bilateralFilter(dep, 5, float(0.015 * median), 2.1)
         dep[(dep > median * max_depth_mult) | (dep < median * 0.055)] = 0.0
         if np.count_nonzero(dep) < 0.025 * dep.size:
             continue
@@ -662,6 +687,7 @@ def fuse_from_npz(
         raise ValueError(f"Too few consistent depth views ({len(good)})")
 
     mesh = vol.extract_triangle_mesh()
+    del vol
     if len(mesh.triangles) < 100:
         raise ValueError("No connected surfaces extracted from TSDF")
 
@@ -704,9 +730,13 @@ def fuse_from_npz(
     # Upright Z-up frame matching V3 convention.
     arr = np.array([w2c_list[i] for i in good])
     Z = -np.median(arr[:, 1, :3], axis=0)
+    if optimize and np.linalg.norm(Z) < 1e-6:
+        Z = -arr[len(arr) // 2, 1, :3]
     Z /= np.linalg.norm(Z)
     X = arr[len(arr) // 2, 0, :3]
     X -= Z * (Z @ X)
+    if optimize and np.linalg.norm(X) < 1e-6:
+        X = np.cross(Z, np.eye(3)[np.argmin(np.abs(Z))])
     X /= np.linalg.norm(X)
     B = np.stack([X, np.cross(Z, X), Z])
 
@@ -728,8 +758,14 @@ def fuse_from_npz(
         cell=np.float32(cell),
     )
     np.save(cache / "depth.npy", z_final.astype("float16"))
+    if optimize:
+        quality["source_from_obj"] = bridge_quality.source_from_obj(
+            scale, origin, v.astype("f"), B
+        ).tolist()
+        (cache / "scale.json").write_text(json.dumps(quality, indent=2), encoding="utf-8")
 
     return {
+        **({"quality": quality} if optimize else {}),
         "geometry_mode": geometry_mode,
         "views": n,
         "depth_views": len(good),

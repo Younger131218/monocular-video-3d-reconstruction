@@ -42,17 +42,20 @@ class Model:
             color[m] = tile[y.clip(0, h - 1), x.clip(0, w - 1)]
         return color
 
-    def edge_difference(self):
+    def edge_difference(self, *, with_count=False):
         ids = np.flatnonzero(self.photo)
         a, b = shared_edges(self.faces[ids])
         a, b = ids[a], ids[b]
+        if with_count and not len(a):
+            return None, 0
 
         def midpoint(i, j):
             common = (self.faces[i, :, None] == self.faces[j, None, :]).any(axis=2)
             xy = (self.uv[i] * common[:, :, None]).sum(1) * .5
             return self.sample(i, xy).astype('f')
 
-        return round(float(np.abs(midpoint(a, b) - midpoint(b, a)).mean()), 3)
+        error = round(float(np.abs(midpoint(a, b) - midpoint(b, a)).mean()), 3)
+        return (error, len(a)) if with_count else error
 
 
 def compare(job, candidate, output, preview, model_dir=None):

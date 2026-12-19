@@ -10,6 +10,7 @@
 |---|---|
 | **全新离线环境一键下载与三合一整合部署（含完整运行库）** | [离线部署与下载](docs/离线部署与下载.md) · [GitHub Releases](https://github.com/Younger131218/monocular-video-3d-reconstruction/releases/tag/v3.1-integrated-offline-win64) |
 | 统一离线整合总控（V3 + LoopMap Bridge + TextureLab） | [integrated.py](app/integrated.py) · [bridge 说明](app/bridge/README.md) · [texture_lab 说明](texture_lab/README.md) |
+| 试用可选的尺度、结构和贴图优化，比较两版模型或按实测距离导出 | [算法分析、接入与验证](docs/algorithm-optimization.md) |
 | 自动处理整段手机视频、查看分段用时和重试结果 | [Windows 单命令 CUDA 原型](app/sequence/README.md) |
 | 用自己的单镜头视频重建 | [使用与复现](docs/使用与复现.md) |
 | 查看每次技术选择及当时的问题 | [开发记录](docs/开发记录.md) |

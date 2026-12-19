@@ -11,6 +11,16 @@ from sfm import read
 Float = c.c_float
 
 
+def projection_matrix(pose):
+    """Encode Bridge's rectangular pinhole pixels for the single-focal PTX kernel."""
+    T = np.array(pose["T"][:3], "f")
+    k = pose["K"]
+    if k[0][0] != k[1][1] and not any(pose["D"]):
+        # project() uses fx for both rows. Scale y and its translation, never z.
+        T[1] *= k[1][1] / k[0][0]
+    return T
+
+
 class Renderer(Matcher):
     def __init__(self):
         self.cu = c.WinDLL("nvcuda.dll")
@@ -60,7 +70,7 @@ class Renderer(Matcher):
         if h * w > self.capacity or depth.size > self.capacity:
             raise ValueError("Camera dimensions changed")
         k = pose["K"]
-        T = np.array(pose["T"][:3], "f")
+        T = projection_matrix(pose)
         scale = h / (2 * depth.shape[0])
         cam = np.array(
             [
@@ -157,12 +167,28 @@ class Renderer(Matcher):
         return image, bake
 
 
-def clean_geometry(V, F, poses, dep, good, cell):
+def _geometry_votes(V, F, poses, dep, good, cell):
     gpu = Renderer()
     try:
-        stats = gpu.votes(V, F, poses, dep, good, cell)
+        return gpu.votes(V, F, poses, dep, good, cell)
     finally:
         gpu.close()
+
+
+def _near_occluders(stats):
+    """Large near-camera faces whose visible pixels mostly contradict the surface."""
+    hits, ok, conflict, near, _, _, bad_cams, peak = stats.T
+    return (
+        (peak > 80)
+        & (near > 0.2 * hits)
+        & (conflict > 0.5 * hits)
+        & (conflict > 2 * ok)
+        & (bad_cams >= 1)
+    )
+
+
+def clean_geometry(V, F, poses, dep, good, cell, *, check_hidden=False):
+    stats = _geometry_votes(V, F, poses, dep, good, cell)
     hits, ok, conflict, near, views, valid_cams, bad_cams, peak = stats.T
     # Free space seen through a near triangle in independent images.
     reject = (
@@ -183,6 +209,19 @@ def clean_geometry(V, F, poses, dep, good, cell):
         & (bad_cams >= 1)
         & (near > 0.12 * hits)
     )
+    if check_hidden:
+        reject |= _near_occluders(stats)
+        # A removed foreground layer may have completely hidden the next one.
+        # Bound the extra work, and never repeat general hole/edge rejection.
+        if np.any(reject & (near > 0) & (peak > 80)):
+            for _ in range(4):
+                active = np.flatnonzero(~reject)
+                if not len(active):
+                    break
+                veto = _near_occluders(_geometry_votes(V, F[active], poses, dep, good, cell))
+                if not np.any(veto):
+                    break
+                reject[active[veto]] = True
     return ~reject
 
 

@@ -177,6 +177,8 @@ def cmd_npz(args: argparse.Namespace) -> int:
         bridge_argv.extend(["--video-file", str(video_path), "--strict-video-check"])
     if args.quick:
         bridge_argv.append("--quick")
+    if args.optimize:
+        bridge_argv.append("--optimize")
 
     code = _run_step(
         "阶段 1 · 全局深度融合与多图集基础出模 (Gemini Bridge + CUDA/CPU 后端)",
@@ -283,6 +285,8 @@ def cmd_service(args: argparse.Namespace) -> int:
     ]
     if tuned["low_vram"]:
         bridge_argv.append("--low-vram")
+    if args.optimize:
+        bridge_argv.append("--optimize")
     if tuned.get("pre_sample"):
         bridge_argv.extend(["--pre-sample", "--max-frames", str(tuned.get("max_frames", 180))])
 
@@ -395,6 +399,7 @@ def main() -> int:
     p_npz.add_argument("--backend", choices=("auto", "cuda", "cpu"), default="auto")
     p_npz.add_argument("--geometry", choices=("neural", "plane", "hybrid"), default="neural")
     p_npz.add_argument("--quick", action="store_true")
+    p_npz.add_argument("--optimize", action="store_true", help="启用尺度归一、薄结构保护和遮挡感知贴图")
     p_npz.add_argument("--native", action="store_true", help="额外对比原片分辨率图集重排")
     p_npz.add_argument("--base-only", action="store_true", help="仅做阶段 1 基础重建")
     p_npz.add_argument("--no-repair", action="store_true", help="跳过阶段 3 几何补面")
@@ -407,6 +412,7 @@ def main() -> int:
     p_svc.add_argument("--endpoint", default=None, help="LoopMap 服务地址 (默认 http://127.0.0.1:7860)")
     p_svc.add_argument("--out", default=None, help="新输出目录")
     p_svc.add_argument("--backend", choices=("auto", "cuda", "cpu"), default="auto")
+    p_svc.add_argument("--optimize", action="store_true", help="启用尺度归一、薄结构保护和遮挡感知贴图")
     p_svc.add_argument("--native", action="store_true", help="额外对比原片分辨率图集重排")
     p_svc.add_argument("--base-only", action="store_true", help="仅做阶段 1 基础重建")
     p_svc.add_argument("--no-repair", action="store_true", help="跳过阶段 3 几何补面")

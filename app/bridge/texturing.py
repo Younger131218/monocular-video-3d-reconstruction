@@ -21,6 +21,8 @@ from scipy.sparse import csr_matrix
 from sfm import read
 from validate import parse
 
+from bridge import photo_quality
+
 
 def choose_tile_layout(width: int, height: int) -> tuple[int, int, int, int, int, int]:
     """Return (cols, rows, tilew, tileh, max_w, max_h) fitting inside 4096x4096 with 12px border."""
@@ -40,6 +42,7 @@ def texture_multi_atlas(
     slots_per_atlas: int = 28,
     refine_strength: float = 0.74,
     save_stats: bool = True,
+    optimize: bool = False,
 ) -> dict:
     """Project original HD frames onto unified mesh across 1..max_atlases 4K PNG atlases."""
     poses = json.loads((cache / "poses.json").read_text(encoding="utf-8"))
@@ -49,6 +52,8 @@ def texture_multi_atlas(
     ]
     dep = np.load(cache / "depth.npy", mmap_mode="r")
     h, w = dep.shape[1:]
+    if optimize and any(any(p["D"]) for p in poses):
+        raise ValueError("Optimized projection requires undistorted Bridge cameras")
 
     max_slots = max(1, int(max_atlases)) * int(slots_per_atlas)
     total_slots = min(max_slots, len(good))
@@ -58,7 +63,7 @@ def texture_multi_atlas(
     extra, holes = bridge(V, F, N, C, cell)
     original = len(F)
     F = np.concatenate((F, extra), axis=0)
-    clean = clean_geometry(V, F, poses, dep, good, cell)
+    clean = clean_geometry(V, F, poses, dep, good, cell, check_hidden=optimize)
     if not np.any(clean):
         raise ValueError("No supported surface after consistency check")
 
@@ -88,7 +93,9 @@ def texture_multi_atlas(
     assert cols_g * rows_g >= slots_per_atlas
 
     scores = np.zeros((total_slots, fcount), "f")
-    uv = np.empty((total_slots, len(V), 2), "f")
+    uv = None if optimize else np.empty((total_slots, len(V), 2), "f")
+    cameras = []
+    depth_conflicts = 0
     canvases = [np.zeros((4096, 4096, 3), "uint8") for _ in range(num_atlases)]
 
     for k, i in enumerate(sel):
@@ -109,14 +116,19 @@ def texture_multi_atlas(
 
         T = np.array(p["T"], "f")
         K = np.array(p["K"], "f")
-        D = p["D"][0]
-        pc = V @ T[:3, :3].T + T[:3, 3]
-        z = pc[:, 2]
-        q = pc[:, :2] / np.maximum(z[:, None], 1e-5)
-        ideal = q * K[0, 0] + K[:2, 2]
-        proj = ideal + (ideal - K[:2, 2]) * (D * (q * q).sum(1, keepdims=True))
-        img = (proj + 0.5) * np.array([W / pw, H / ph], dtype="f") - 0.5
-        uv[k] = img + [x0 + 0.5, y0 + 0.5]
+        resize = np.array([W / pw, H / ph], dtype="f")
+        if optimize:
+            ideal, img, z = photo_quality.project(V, T, K, resize)
+            cameras.append((T, K, resize, np.array([x0 + 0.5, y0 + 0.5], "f")))
+        else:
+            D = p["D"][0]
+            pc = V @ T[:3, :3].T + T[:3, 3]
+            z = pc[:, 2]
+            q = pc[:, :2] / np.maximum(z[:, None], 1e-5)
+            ideal = q * K[0, 0] + K[:2, 2]
+            proj = ideal + (ideal - K[:2, 2]) * (D * (q * q).sum(1, keepdims=True))
+            img = (proj + 0.5) * resize - 0.5
+            uv[k] = img + [x0 + 0.5, y0 + 0.5]
 
         ok = (
             (img[:, 0] > 1)
@@ -129,12 +141,22 @@ def texture_multi_atlas(
         if len(ids) == 0:
             continue
         tri = F[ids]
-        zmean = z[tri].mean(1)
         pixel = img[tri].mean(1)
-        nxy = ideal[tri].mean(1)
         ix, iy = (pixel + 0.5).astype(int).T
-        xs, ys = ((nxy + 0.5) * 0.5).astype(int).T
-        vis = dep[int(i), ys.clip(0, h - 1), xs.clip(0, w - 1)].astype("f")
+        if optimize:
+            vis, zmean, blocked = photo_quality.visible_samples(dep[int(i)], ideal[tri], z[tri])
+            depth_conflicts += int(blocked.sum())
+            # Eliminate collapsed projections before ranking so another view may win.
+            a, b, c = img[tri].transpose(1, 0, 2)
+            dx, dy = (b - a).T
+            ex, ey = (c - a).T
+            blocked |= np.abs(dx * ey - dy * ex) < 0.018
+        else:
+            zmean = z[tri].mean(1)
+            nxy = ideal[tri].mean(1)
+            xs, ys = ((nxy + 0.5) * 0.5).astype(int).T
+            vis = dep[int(i), ys.clip(0, h - 1), xs.clip(0, w - 1)].astype("f")
+            blocked = (vis > 0) & (vis < zmean * 0.925)
         dz = np.abs(vis - zmean) / np.maximum(zmean, 0.1 * cell)
         diff = np.abs(A[iy, ix, ::-1] - avg[ids]).mean(1)
         ray = center[ids] + T[:3, :3].T @ T[:3, 3]
@@ -148,29 +170,33 @@ def texture_multi_atlas(
             * np.maximum(0, ang) ** 0.72
             / ((0.44 + dist / (cell * 205)) * (1 + (diff / 44) ** 2))
         )
-        value[(diff > 85) | ((vis > 0) & (vis < zmean * 0.925))] = 0
+        value[(diff > 85) | blocked] = 0
         scores[k, ids] = value
 
     # Spatial label smoothing to keep contiguous surface patches on the same source photo.
-    adj = csr_matrix(
-        (np.ones(fcount * 3, "f"), (F.ravel(), np.repeat(np.arange(fcount), 3))),
-        shape=(len(V), fcount),
-    )
-    neigh = adj.T @ adj
-    neigh.setdiag(0)
-    neigh.eliminate_zeros()
-    den = np.maximum(1, np.asarray(neigh.sum(1)).ravel())
-    prior = scores / (scores.max(0, keepdims=True) + 1.0e-8)
-    smooth = prior.T
-    for _ in range(4):
-        smooth = prior.T * (0.16 + 0.84 * (neigh @ smooth) / den[:, None])
-    best = smooth.argmax(1)
-    best[scores.max(0) < 0.006] = -1
-
-    seltri = np.flatnonzero(best >= 0)
-    picks = best[seltri]
-    src_f = F[seltri]
-    coords = uv[picks[:, None], src_f]
+    if optimize:
+        best = photo_quality.photo_labels(scores, photo_quality.surface_neighbors(F, normal))
+        del scores
+        chosen = photo_quality.winner_uv(V, F, best, cameras)
+        seltri = np.flatnonzero(best >= 0)
+        coords = chosen[seltri]
+    else:
+        adj = csr_matrix(
+            (np.ones(fcount * 3, "f"), (F.ravel(), np.repeat(np.arange(fcount), 3))),
+            shape=(len(V), fcount),
+        )
+        neigh = adj.T @ adj
+        neigh.setdiag(0)
+        neigh.eliminate_zeros()
+        den = np.maximum(1, np.asarray(neigh.sum(1)).ravel())
+        prior = scores / (scores.max(0, keepdims=True) + 1.0e-8)
+        smooth = prior.T
+        for _ in range(4):
+            smooth = prior.T * (0.16 + 0.84 * (neigh @ smooth) / den[:, None])
+        best = smooth.argmax(1)
+        best[scores.max(0) < 0.006] = -1
+        seltri = np.flatnonzero(best >= 0)
+        coords = uv[best[seltri, None], F[seltri]]
     delta1 = coords[:, 1] - coords[:, 0]
     delta2 = coords[:, 2] - coords[:, 0]
     area = np.abs(delta1[:, 0] * delta2[:, 1] - delta1[:, 1] * delta2[:, 0])
@@ -191,7 +217,10 @@ def texture_multi_atlas(
         if not len(atlas_faces):
             continue
         face_uv = np.full((len(F), 3, 2), -1, dtype="f")
-        face_uv[atlas_faces] = uv[best[atlas_faces, None], F[atlas_faces]]
+        if optimize:
+            face_uv[atlas_faces] = chosen[atlas_faces]
+        else:
+            face_uv[atlas_faces] = uv[best[atlas_faces, None], F[atlas_faces]]
         photo_img, C_out = refine_colors(
             root,
             V,
@@ -206,6 +235,7 @@ def texture_multi_atlas(
             strength=refine_strength,
         )
         refined_canvases[atlas_idx] = (photo_img, atlas_faces)
+        canvases[atlas_idx] = None
         if atlas_idx == 0:
             C_refined = C_out
 
@@ -221,9 +251,13 @@ def texture_multi_atlas(
             mat_name = "photos" if num_atlases == 1 else f"photos_{atlas_idx:02d}"
             wr.texture(mat_name, photo_img)
             packed = F[atlas_faces].astype("int64") + best[atlas_faces, None] * len(V)
-            unique, inv = np.unique(packed.ravel(), return_inverse=True)
+            if optimize:
+                unique, first, inv = np.unique(packed.ravel(), return_index=True, return_inverse=True)
+                tex = chosen[atlas_faces].reshape(-1, 2)[first] / 4096.0
+            else:
+                unique, inv = np.unique(packed.ravel(), return_inverse=True)
+                tex = uv[unique // len(V), unique % len(V)] / 4096.0
             ids = unique % len(V)
-            tex = uv[unique // len(V), ids] / 4096.0
             wr.add("scene", mat_name, V_out[ids], inv.reshape(-1, 3), N_out[ids], tex)
         if len(back):
             bake_mesh(wr, V_out, F[back], N_out, np.clip(C_refined * 255, 0, 255))
@@ -248,6 +282,8 @@ def texture_multi_atlas(
         faces=stats["triangles"],
         maps=len(stats["maps"]),
     )
+    if optimize:
+        meta["depth_conflict_projections"] = depth_conflicts
     if save_stats:
         (cache / "export.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta
